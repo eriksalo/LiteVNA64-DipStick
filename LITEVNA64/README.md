@@ -1,4 +1,4 @@
-# DipStick for the LiteVNA 64 (experimental, untested on hardware)
+# DipStick for the LiteVNA 64 (experimental)
 
 DipStick as its own firmware for Zeenko's **LiteVNA 64** (4" touch screen,
 50 kHz to 6.3 GHz). The screens and the analyzer are the same source files the
@@ -12,10 +12,19 @@ sources, sampling and screen driver are used here unchanged (`aether/`), and
 DipStick takes the place of AetherVNA's own screens. See
 [issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
 
-**Status: V0.1 builds, and has never run on a real unit.** It was written by
-reading both projects' source. Nobody has yet flashed it. Treat the first
-flash as a test, by someone ready to put the stock firmware back, and please
-report what you see.
+**Status: V0.1 has run on one real unit** (2026-12-12: a LiteVNA 64 whose
+USB identity reports hardware revision 2, coming from stock firmware v1.4.10).
+It was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
+the DipStick menu, and its owner went through the checks under *What to test
+first* and reported that it works. No measurements were compared against
+another instrument. Expect rough edges, keep the stock file to hand, and
+please report what you see, with your hardware version.
+
+**Known problem:** the USB console does not open from Windows 11 (the port
+is listed, but setting it up fails with "A device attached to the system is
+not functioning"). The USB code is AetherVNA's, developed against Linux. Until
+that is found, `capture` and the `bootloader` command are out of reach from
+Windows; the jog and Settings > Firmware update do not need them.
 
 **Check your hardware first.** AetherVNA mapped the board on one unit:
 hardware revision 2 (AT32F403A processor, MS5351M and two MAX2871 signal
@@ -56,9 +65,22 @@ itself is never written, so the stock firmware can be put back the same way.
 2. Put the unit in its bootloader: switch it on with the jog pressed in (the
    screen stays blank), or from a running DipStick use Settings > Firmware
    update, or the `bootloader` console command.
-3. Send `LiteVNA64_DipStick-V0.1.bin` with the program you use for stock
-   firmware updates (any tool that speaks the NanoVNA V2 update protocol).
-4. Switch off and on.
+3. Send `LiteVNA64_DipStick-V0.1.bin`. `lv_flash.py` here does it from
+   Windows, Linux or macOS (Python 3 with pyserial); it sends the same bytes
+   as the open NanoVNA V2 project's `bootload_firmware.py`, checks that the
+   file is built for the right address, and writes only to a unit that is in
+   its bootloader:
+   ```
+   python LITEVNA64/lv_flash.py info  --port COM12
+   python LITEVNA64/lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin --dry-run
+   python LITEVNA64/lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin
+   ```
+   Any other tool that speaks the NanoVNA V2 update protocol should do as well.
+4. The unit restarts by itself into DipStick.
+
+The stock file is `liteVNA64-260713.bin` (v1.4.10 at the time of writing), in
+the "Latest firmware and software" folder linked from
+[Zeenko's LiteVNA page](https://www.zeenko.tech/litevna).
 
 **Keep your hands off the jog while the unit restarts**, other than in step 2.
 AetherVNA's notes record that a restart with the jog held to one side started
@@ -68,9 +90,10 @@ anything to that loader: it can erase Zeenko's bootloader.
 
 ### Going back to the stock firmware
 
-1. In DipStick's USB console (a serial port; any terminal program), type
-   `erase`. That clears DipStick's own settings and calibrations.
-2. Bootloader, as above, and send the stock file.
+1. If the USB console opens on your computer (a serial port; any terminal
+   program), type `erase`. That clears DipStick's own settings and
+   calibrations. Going back has not been tried without it.
+2. Bootloader, as above, and send the stock file the same way.
 
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
 uses for the same purpose. Where the stock firmware keeps its own settings
@@ -116,6 +139,7 @@ prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/a
 | `board.c`, `board.h` | The only code that touches AetherVNA's: one raw S11 reading at a frequency, the screen turned upright, jog, touch, battery, flash. It also supplies the two functions AetherVNA's main loop calls for its own screens, which is how DipStick gets to run |
 | `dipstick.c` | The NanoVNA-D names DipStick is written against (sweep, one-port calibration, storage, input), after `NANOVNA_F_V2/dipstick.c` |
 | `console.c` | The USB console |
+| `lv_flash.py` | Sends a firmware file through Zeenko's bootloader |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
 
 AetherVNA's own calibration, screens, SD card and console are left out; the
