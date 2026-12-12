@@ -55,11 +55,13 @@ there is no SD card backup, brightness setting or starter calibration yet.
 1. Download the stock firmware for your unit first, from the "Latest firmware
    and software" link on [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna),
    so you can go back.
-2. Build the firmware (`sh LITEVNA64/compile.sh`, needs `arm-none-eabi-gcc`).
+2. Download `LiteVNA64_DipStick-V0.1.bin` and `lv_flash.py` from the
+   [Releases page](../../releases) (or build it: `sh LITEVNA64/compile.sh`,
+   needs `arm-none-eabi-gcc`).
 3. Switch the LiteVNA on with the jog pressed in: the screen stays blank and
    Zeenko's bootloader is waiting.
-4. Send the file:
-   `python LITEVNA64/lv_flash.py flash --port COM12 --file LITEVNA64/build/LiteVNA64_DipStick-V0.1.bin`
+4. Send the file (Python 3 with `pyserial`; use your own port name):
+   `python lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin`
    (add `--dry-run` first to check without writing).
 
 Zeenko's bootloader is never written, so the stock firmware goes back the

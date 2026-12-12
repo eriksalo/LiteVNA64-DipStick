@@ -65,7 +65,8 @@ itself is never written, so the stock firmware can be put back the same way.
 2. Put the unit in its bootloader: switch it on with the jog pressed in (the
    screen stays blank), or from a running DipStick use Settings > Firmware
    update, or the `bootloader` console command.
-3. Send `LiteVNA64_DipStick-V0.1.bin`. `lv_flash.py` here does it from
+3. Send `LiteVNA64_DipStick-V0.1.bin` (on the
+   [Releases page](https://github.com/eriksalo/LiteVNA64-DipStick/releases), or build it, below). `lv_flash.py` here does it from
    Windows, Linux or macOS (Python 3 with pyserial); it sends the same bytes
    as the open NanoVNA V2 project's `bootload_firmware.py`, checks that the
    file is built for the right address, and writes only to a unit that is in
