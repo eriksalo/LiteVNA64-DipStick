@@ -12,13 +12,21 @@ sources, sampling and screen driver are used here unchanged (`aether/`), and
 DipStick takes the place of AetherVNA's own screens. See
 [issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
 
-**Status: V0.1 has run on one real unit** (2026-12-12: a LiteVNA 64 whose
-USB identity reports hardware revision 2, coming from stock firmware v1.4.10).
+**Status: V0.1 has run on one real unit** (2026-12-12: a LiteVNA 64 labelled
+HW version 64-0.3.1, whose USB identity reports hardware revision 2, coming
+from stock firmware v1.4.10).
 It was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
 the DipStick menu, and its owner went through the checks under *What to test
 first* and reported that it works. No measurements were compared against
-another instrument. Expect rough edges, keep the stock file to hand, and
-please report what you see, with your hardware version.
+another instrument. Expect rough edges, and please report what you see, with
+the hardware version printed on the back of your unit.
+
+**Going back to the stock firmware failed on the one unit tried.** That unit
+is labelled HW version 64-0.3.1. Stock v1.4.10 (`liteVNA64-260713.bin`) was
+written in full through the bootloader, twice, and the screen stayed blank
+with nothing on USB. The bootloader still worked and DipStick went back on.
+The cause is not known. Until it is, flash this only if you can live without
+the stock firmware. See *Going back to the stock firmware* below.
 
 **Known problem:** the USB console does not open from Windows 11 (the port
 is listed, but setting it up fails with "A device attached to the system is
@@ -58,10 +66,10 @@ This port drives exactly the same pins, so the same limit applies.
 
 The file goes in through Zeenko's own bootloader, exactly like a stock
 firmware update, and lands in the same place (0x08004000). The bootloader
-itself is never written, so the stock firmware can be put back the same way.
+itself is never written. Putting the stock firmware back the same way did
+not work on the test unit: read *Going back to the stock firmware* first.
 
-1. **Get the stock firmware file for your unit first** and keep it. You need
-   it to go back.
+1. **Get the stock firmware file for your unit first** and keep it.
 2. Put the unit in its bootloader: switch it on with the jog pressed in (the
    screen stays blank), or from a running DipStick use Settings > Firmware
    update, or the `bootloader` console command.
@@ -91,15 +99,33 @@ anything to that loader: it can erase Zeenko's bootloader.
 
 ### Going back to the stock firmware
 
-1. If the USB console opens on your computer (a serial port; any terminal
-   program), type `erase`. That clears DipStick's own settings and
-   calibrations. Going back has not been tried without it.
-2. Bootloader, as above, and send the stock file the same way.
+**This failed on the test unit, and the cause is not known.** What was done
+(2026-12-12, unit labelled HW version 64-0.3.1):
+
+1. Stock v1.4.10 (`liteVNA64-260713.bin`) sent through the bootloader with
+   `lv_flash.py`, every block acknowledged: blank screen, nothing on USB.
+2. DipStick's saved data cleared (0x08050000 to 0x0807FFFF, with the eraser
+   file below), the stock file sent again, and the unit switched off with USB
+   unplugged: still blank.
+3. DipStick V0.1 sent again: it started as before.
+
+What has been ruled out on that unit: the chip is set to 224 KB of RAM, which
+the stock file needs (option byte EOPB0 reads 0xFE); the bootloader starts an
+image whose stack is at the top of that RAM; the bootloader is intact. Not
+yet checked: the stock firmware's own settings at the top of flash (it reads
+0x080FF800), an older stock version, and Zeenko's own upload tool. If you
+have gone back to stock from DipStick or AetherVNA, on any hardware version,
+please say so in an issue.
+
+Two helper files build from this directory. Neither is a DipStick:
+`sh compile.sh eraser` makes a file that only clears DipStick's saved data
+and says so on the screen; `sh compile.sh info` makes one that writes nothing
+and shows the option bytes and facts about the bootloader, with a read-only
+`dump` console command.
 
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
 uses for the same purpose. Where the stock firmware keeps its own settings
-has not been looked at (AetherVNA's notes say the same), so expect to redo
-the stock firmware's touch calibration and calibrations afterwards.
+is outside that area and DipStick never writes there.
 
 ### If something goes wrong
 
@@ -159,7 +185,7 @@ About screen's version line, under `DT_LITEVNA`).
    a 50 ohm load (SWR close to 1.0) and an open port (SWR off the scale).
 4. The same on VHF/UHF, where the second pair of signal sources takes over
    at 100 MHz.
-5. Settings survive a restart; going back to stock works.
+5. Settings survive a restart.
 
 ## Licence and credits
 

@@ -614,6 +614,72 @@ static void stop(const char *a, const char *b) {
 static void start(void) {
   int hw = lv_init();
   if (hw & LV_NO_CLOCK) { stop("No reference clock", "DipStick cannot measure without it."); return; }
+#ifdef LV_INFO_ONLY
+  // The "info" file (sh compile.sh info): writes nothing to flash. It is linked with its stack at the
+  // top of 224 KB of RAM, as the stock firmware is, so if this screen shows at all, the bootloader
+  // starts such an image. It shows the option bytes (EOPB0 at 0x1FFFF810 is the RAM setting), tries
+  // the RAM above 96 KB, and shows a checksum and the text found in the bootloader, 0x08000000-0x08003FFF.
+  static const char hex[] = "0123456789ABCDEF";
+  char line[56]; int n, y = 8;
+  #define HEX8(v) for (int k = 28; k >= 0; k -= 4) line[n++] = hex[((v) >> k) & 15]
+  centred(y, "Unit info 2 (nothing is written)", C_ACCENT, 1); y += 18;
+  for (int i = 0; i < 5; i++) {
+    uint32_t v = *(volatile uint32_t *)(0x1FFFF800u + 4u * (uint32_t)i);
+    n = 0; line[n++] = 'O'; line[n++] = 'B'; line[n++] = (char)('0' + i); line[n++] = ' '; HEX8(v); line[n] = 0;
+    lv_text(8 + (i % 2) * 150, y + (i / 2) * 12, line, C_TEXT, C_BG, 1);
+  }
+  y += 40;
+  volatile uint32_t *hi = (volatile uint32_t *)0x20030000u;      // well above 96 KB, well below the stack
+  hi[0] = 0x12345678u; hi[1] = 0xA5A55A5Au;
+  int ram_ok = hi[0] == 0x12345678u && hi[1] == 0xA5A55A5Au;
+  uint32_t sp_now; __asm volatile ("mov %0, sp" : "=r"(sp_now));
+  n = 0; line[n++] = 'S'; line[n++] = 'P'; line[n++] = ' '; HEX8(sp_now); line[n] = 0;
+  lv_text(8, y, line, C_TEXT, C_BG, 1);
+  lv_text(150, y, ram_ok ? "high RAM OK" : "high RAM BAD", ram_ok ? C_ACCENT : C_BAD, C_BG, 1); y += 14;
+  const uint8_t *bl = (const uint8_t *)0x08000000u;
+  uint32_t crc = 0xFFFFFFFFu; int used = 0;
+  for (int i = 0; i < 0x4000; i++) {
+    crc ^= bl[i];
+    for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    if (bl[i] != 0xFF) used = i + 1;
+  }
+  crc = ~crc;
+  n = 0; line[n++] = 'C'; line[n++] = 'R'; line[n++] = 'C'; line[n++] = ' '; HEX8(crc); line[n] = 0;
+  lv_text(8, y, line, C_ACCENT, C_BG, 1);
+  n = 0; line[n++] = 'e'; line[n++] = 'n'; line[n++] = 'd'; line[n++] = ' '; HEX8((uint32_t)used); line[n] = 0;
+  lv_text(150, y, line, C_TEXT, C_BG, 1); y += 12;
+  uint32_t v0 = *(const uint32_t *)0x08000000u, v1 = *(const uint32_t *)0x08000004u;
+  n = 0; line[n++] = 'v'; line[n++] = 'e'; line[n++] = 'c'; line[n++] = ' '; HEX8(v0); line[n++] = ' '; HEX8(v1); line[n] = 0;
+  lv_text(8, y, line, C_TEXT, C_BG, 1); y += 16;
+  for (int i = 0; i < 0x4000 && y < LV_H - 12; ) {              // text of 5 or more characters
+    int len = 0;
+    while (i + len < 0x4000 && bl[i + len] >= 0x20 && bl[i + len] < 0x7F) len++;
+    if (len >= 5) {
+      n = 0;
+      for (int k = 0; k < len && n < 50; k++) line[n++] = (char)bl[i + k];
+      line[n] = 0;
+      lv_text(8, y, line, C_MUTED, C_BG, 1); y += 11;
+    }
+    i += len + 1;
+  }
+  #undef HEX8
+  state = 2;
+  return;
+#endif
+#ifdef LV_ERASE_ONLY
+  // The "eraser" file (sh compile.sh eraser): clears the whole saved-data area, 0x08050000 to 0x0807FFFF,
+  // and stops. For going back to the stock firmware, which did not start on one unit with DipStick's
+  // data left there. It does the same as the console's `erase`, without needing the console.
+  centred(190, "Erasing saved data...", C_ACCENT, 2);
+  int erased = lv_flash_erase(LV_FLASH_BASE, LV_FLASH_END - LV_FLASH_BASE);
+  lv_fill(0, 0, LV_W, LV_H, C_BG);
+  centred(190, erased ? "Saved data erased" : "ERASE FAILED", erased ? C_ACCENT : C_BAD, 2);
+  centred(226, erased ? "Now send the stock firmware file." : "Nothing more was done.", C_TEXT, 1);
+  centred(270, "Switch off, then on with the jog pressed in,", C_MUTED, 1);
+  centred(286, "and send the file with lv_flash.py.", C_MUTED, 1);
+  state = 2;
+  return;
+#endif
   centred(220, "DipStick", C_ACCENT, 3);
   centred(260, "LiteVNA 64", C_MUTED, 1);
   if (hw & LV_NO_SYNTH) {                   // carry on: the screens can still be tried

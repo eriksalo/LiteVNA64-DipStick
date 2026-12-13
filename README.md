@@ -13,13 +13,17 @@ open firmware for the LiteVNA 64. The request it answers is
 [DipStick issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
 
 **Everything about the port is in [LITEVNA64/README.md](LITEVNA64/README.md)**:
-what works, what is different from the NanoVNA-H4, how to install, how to go
-back to the stock firmware, and how to build.
+what works, what is different from the NanoVNA-H4, how to install, what happened
+when going back to the stock firmware was tried, and how to build.
 
 ## Status: experimental
 
-- **V0.1 runs on one real unit** (a LiteVNA 64 reporting hardware revision 2,
-  coming from stock firmware v1.4.10). Screens, touch, jog, calibration and
+- **Going back to the stock firmware failed on the one unit tried** (stock
+  v1.4.10 written through the bootloader stays blank; cause not known). The
+  bootloader is unharmed and DipStick can be written again. Flash this only
+  if you can live without the stock firmware for now.
+- **V0.1 runs on one real unit** (a LiteVNA 64 labelled HW version 64-0.3.1,
+  reporting hardware revision 2 over USB, coming from stock firmware v1.4.10). Screens, touch, jog, calibration and
   Antenna Check work there. Readings have not been compared against another
   instrument.
 - **LiteVNA 64 only.** Not the LiteVNA 62 or 67, and not any NanoVNA. The pin
@@ -54,7 +58,8 @@ there is no SD card backup, brightness setting or starter calibration yet.
 
 1. Download the stock firmware for your unit first, from the "Latest firmware
    and software" link on [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna),
-   so you can go back.
+   and keep it. Having the file did not get the test unit back to stock (see
+   Status).
 2. Download `LiteVNA64_DipStick-V0.1.bin` and `lv_flash.py` from the
    [Releases page](../../releases) (or build it: `sh LITEVNA64/compile.sh`,
    needs `arm-none-eabi-gcc`).
@@ -64,8 +69,7 @@ there is no SD card backup, brightness setting or starter calibration yet.
    `python lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin`
    (add `--dry-run` first to check without writing).
 
-Zeenko's bootloader is never written, so the stock firmware goes back the
-same way. Read [LITEVNA64/README.md](LITEVNA64/README.md) before you flash:
+Zeenko's bootloader is never written. Read [LITEVNA64/README.md](LITEVNA64/README.md) before you flash:
 it has the cautions, in particular about keeping your hands off the jog while
 the unit restarts.
 
