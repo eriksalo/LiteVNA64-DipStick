@@ -1,7 +1,7 @@
 power_on 55fc51e362c0343b
 menu_first_run d02d7c88fa0612d2
 menu_antenna_check 64df73ded8dc2bb4
-settings 8fbc3570b6186bda
+settings b99b05abea150f09
 band_groups 0f7a8e2d7dbebab8
 check_not_calibrated 93302028315eaa62
 advanced 3099ff8349cfecd6
@@ -48,11 +48,12 @@ check_compare b022d70145494a07
 saved_none 5767fca5f0f4b842
 tune_20m 740fecca5fd92055
 keypad_frequency 6f1f6c5db8de9373
-settings_night 1e66f8ba26961461
-settings_turned 3859d49b3a2cdd3d
-settings_75_ohm 55c3674f548601ae
+settings_night b26b61ed46c45126
+settings_turned b063168a5d169e56
+settings_75_ohm a41cd5ea90292a31
 check_75_ohm 6e60301a89eced8d
-settings_firmware_update a4cd77eb5a0c7d2f
+settings_firmware_update b7c583a59ad6d6b3
+firmware_update_page f20e78aa1f582a3a
 touch_calibration faa4a2c2e22fd225
 about 41625ef64f9b2253
 about_approved f67f6de3cfe2530d

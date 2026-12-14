@@ -33,7 +33,8 @@ the stock firmware. See *Going back to the stock firmware* below.
 is listed, but setting it up fails with "A device attached to the system is
 not functioning"). The USB code is AetherVNA's, developed against Linux. Until
 that is found, `capture` and the `bootloader` command are out of reach from
-Windows; the jog and Settings > Firmware update do not need them.
+Windows. Sending a firmware file does not need them: the unit is put in its
+bootloader with the jog as it is switched on (*Install*, step 2).
 
 **Check your hardware first.** AetherVNA mapped the board on one unit:
 hardware revision 2 (AT32F403A processor, MS5351M and two MAX2871 signal
@@ -71,11 +72,15 @@ itself is never written. Putting the stock firmware back the same way did
 not work on the test unit: read *Going back to the stock firmware* first.
 
 1. **Get the stock firmware file for your unit first** and keep it.
-2. Put the unit in its bootloader: switch it on with the jog pressed in (the
-   screen stays blank), or from a running DipStick use Settings > Firmware
-   update, or the `bootloader` console command.
-3. Send `LiteVNA64_DipStick-V0.1.bin` (on the
-   [Releases page](https://github.com/eriksalo/LiteVNA64-DipStick/releases), or build it, below). `lv_flash.py` here does it from
+2. Put the unit in its bootloader: switch it off, then on with the jog
+   pushed in, and let go as soon as the computer shows the port (the screen
+   stays blank). Nothing on DipStick's screens does this: Settings >
+   Firmware update opens a page that says how, and restarts nothing. Where
+   the USB console opens, its `bootloader` command does it too.
+3. Send the firmware file: `LiteVNA64_DipStick-V0.1.bin` from the
+   [Releases page](https://github.com/eriksalo/LiteVNA64-DipStick/releases), or one you built
+   (below: a built file's name carries its version and build id, and goes
+   in place of the name in the lines here). `lv_flash.py` does it from
    Windows, Linux or macOS (Python 3 with pyserial); it sends the same bytes
    as the open NanoVNA V2 project's `bootload_firmware.py`, says what the
    file is before it sends anything, checks that it is built for the right
@@ -247,6 +252,8 @@ unit, so at the first flash of a V0.2 file check these too:
     Reference, and after Cable Check. Note how long the wait is.
 11. "No reading" should not appear in ordinary use, on any band. If it
     does, note the band and what was on PORT 1.
+12. Settings > Firmware update opens a page of text; BACK returns, and the
+    unit does not restart.
 
 ## Licence and credits
 

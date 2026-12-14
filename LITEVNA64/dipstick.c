@@ -567,7 +567,8 @@ out:
   request_to_redraw(REDRAW_ALL);
 }
 
-// Settings > Firmware update, pressed twice
+// Not called. A restart into the bootloader from the menu has never been run on a unit: Settings >
+// Firmware update opens a page that says how a file is sent instead (dt_ui.c, DT_LITEVNA).
 static void ui_enter_dfu(void) {
   lv_fill(0, 0, LV_W, LV_H, C_BG);
   centred(200, "Firmware update", C_ACCENT, 2);

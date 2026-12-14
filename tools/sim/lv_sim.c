@@ -1659,17 +1659,29 @@ static void t_settings(void)
   expect("where the same resistor reads 1.50", fabs(U.res.swr - 1.5) < 0.02);
   antenna(14.2e6, 20, 60);
 
-  // Firmware update. dt_ui.c calls ui_enter_dfu() only when __DFU_SOFTWARE_MODE__ is defined, and
-  // this port does not define it: the second press does nothing (the README says it restarts
-  // the unit in its bootloader).
+  // Firmware update. Nothing in DipStick restarts the unit into its bootloader: the row opens a
+  // page that tells how a file is sent. (Until V0.2 the row said "DFU mode", then "press again",
+  // and its note that the screen would go dark; the second press did nothing.)
   tap_key("MENU"); tap_text("Settings");
-  tap_text("Firmware update");
-  expect("Firmware update, first press: press again", U.dfu_armed && says("press again"));
+  expect("the Firmware update row says: from a computer", item(S_DFU, "Firmware update", "from a computer") && !says("DFU mode"));
+  for (int i = 0; i < S_COUNT && U.sel != S_DFU; i++) click_right();
+  expect("with the highlight on it, the note under the list says where a file comes from and what CHANGE does",
+         U.view == V_SETTINGS && U.sel == S_DFU && says("A firmware file is sent from a computer over USB, not from this screen. CHANGE shows the steps."));
   shot("settings_firmware_update");
-  tap_text("Firmware update");
-  expect("second press: nothing happens, the unit does not go to its bootloader", sim.powered && sim.bootloader == 0 && U.view == V_SETTINGS && U.dfu_armed);
-  click_right();
-  expect("moving the highlight disarms it", !U.dfu_armed);
+  tap_text("Firmware update"); expect_view(V_HELP, -1);
+  expect("a tap on the row opens a page that tells how: off, on with the jog pushed in, let go when the port shows, then lv_flash.py check and flash",
+         says("FIRMWARE UPDATE") && says("A firmware file is sent from a computer over USB.") && says("1. Switch the unit off.") &&
+         says("2. Switch it on with the jog pushed in. The screen stays blank. Let go as soon as the computer shows the unit's port.") &&
+         says("3. On the computer, run lv_flash.py check on the file, then lv_flash.py flash. The unit restarts by itself: keep off the jog until the menu shows.") &&
+         says("The README of this port has every step."));
+  expect("all of the page shows, above its BACK key", !dt_help_clipped && !sim.txt_bad && says("BACK"));
+  shot("firmware_update_page");
+  tap_key("BACK"); expect_view(V_SETTINGS, S_DFU);
+  tap_key("CHANGE"); expect_view(V_HELP, -1);         // the CHANGE key and the jog's select open it too
+  hold_right(); expect_view(V_SETTINGS, S_DFU);       // and select leaves it, as on every help page
+  hold_right(); expect_view(V_HELP, -1);
+  hold_left(); expect_view(V_SETTINGS, S_DFU);
+  expect("through all of that nothing restarted the unit, and nothing asks to be pressed again", sim.powered && sim.bootloader == 0 && !U.dfu_armed && !says("press again"));
 }
 
 // Three touches of 0.5 s on the crosses of Settings > Touch calibration, where they show on the picture

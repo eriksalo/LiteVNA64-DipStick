@@ -427,8 +427,19 @@ static const char *const dt_adv_notes[] = {
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
 
 // Help pages: '#' starts a heading line, '\n' a new paragraph
+#ifdef DT_LITEVNA
+#define DT_HELP_FW 0x40        // U.help_from: not a screen's help page but the one Settings > Firmware update opens
+#endif
 static const char *dt_help_text(uint8_t view) {
   switch (view) {
+#ifdef DT_LITEVNA
+  // Nothing in DipStick restarts this unit into its bootloader: the page says how a file is sent
+  case DT_HELP_FW: return "#FIRMWARE UPDATE\nA firmware file is sent from a computer over USB. Nothing on these screens starts that: it is done with the power switch and the jog.\n"
+                          "1. Switch the unit off.\n"
+                          "2. Switch it on with the jog pushed in. The screen stays blank. Let go as soon as the computer shows the unit's port.\n"
+                          "3. On the computer, run lv_flash.py check on the file, then lv_flash.py flash. The unit restarts by itself: keep off the jog until the menu shows.\n"
+                          "The README of this port has every step. To leave the blank screen without sending anything, switch off and on.";
+#endif
   case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
                           "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu.";
   case V_MENU:     return
@@ -697,14 +708,22 @@ static void dt_build_model(void) {
     M.items[S_ITU].label = "ITU region";            M.items[S_ITU].value = dt_itu_name(dt_itu);
     { static const char *const gen[3] = {"Si5351", "MS5351", "SWC5351"};
       M.items[S_GEN].label = "Generator chip";      M.items[S_GEN].value = gen[config._band_mode < 3 ? config._band_mode : 0]; }
+#ifdef DT_LITEVNA
+    M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = "from a computer";   // the row opens a page that says how
+#else
     M.items[S_DFU].label = "Firmware update";       M.items[S_DFU].value = U.dfu_armed ? "press again" : "DFU mode";
     M.items[S_DFU].value_warn = U.dfu_armed;
+#endif
     M.items[S_ABOUT].label = "About";
     M.n_items = S_COUNT;
     M.note = U.sel == S_BACKUP || U.sel == S_RESTORE
            ? "Calibrations go to the card's DIPSTICK folder, one file per slot. Restore puts them back."
            : U.sel == S_GEN ? "Must match the H4's oscillator chip (most new ones are MS5351). Wrong = bad readings above 300 MHz."
+#ifdef DT_LITEVNA
+           : U.sel == S_DFU ? "A firmware file is sent from a computer over USB, not from this screen. CHANGE shows the steps."
+#else
            : U.sel == S_DFU ? "Press twice: the screen goes dark, ready for a new firmware over USB. Switch off and on to cancel."
+#endif
            : U.sel == S_REF ? "75 " OHM " for TV coax and 75 " OHM " antennas. Calibrate with the usual 50 " OHM " LOAD."
            : U.sel == S_ITU ? "IARU Region 1 Europe/Africa, 2 Americas, 3 Asia-Pacific. Sets Antenna Check MODE targets and band edges."
            : U.sel == S_TOUCH ? "Use the stylus or a fingernail, not a fingertip. A fingertip gives a rough calibration, and taps then land a little off."
@@ -1482,7 +1501,11 @@ static void dt_back(void) {
       if (U.cab_pick) { dt_coax_close(); break; }
       dt_go(V_MENU, M_CABLE); break;
     case V_CABLE_TBL: dt_go(V_CABLE, 0); break;
-    case V_HELP:      dt_go(U.help_from, U.help_sel); break;
+    case V_HELP:
+#ifdef DT_LITEVNA
+      if (U.help_from == DT_HELP_FW) { dt_go(V_SETTINGS, S_DFU); break; }
+#endif
+      dt_go(U.help_from, U.help_sel); break;
     case V_COAXT:
       if (U.cx_step == 1 || U.cx_step == 2) { U.cx_step--; U.cx_err = 0; U.dirty = true; break; }
       dt_go(V_ADV, A_COAXT); break;
@@ -1806,11 +1829,17 @@ static void dt_select(void) {
       case S_GEN:    if (++config._band_mode >= 3) config._band_mode = 0;
                      si5351_set_band_mode(config._band_mode); break;
       case S_DFU:
+#ifdef DT_LITEVNA
+        U.help_from = DT_HELP_FW;                  // a page that says how a file is sent: nothing restarts from here
+        dt_go(V_HELP, 0);
+        return;
+#else
         if (!U.dfu_armed) { U.dfu_armed = 1; U.dirty = true; return; }   // first press asks
 #ifdef __DFU_SOFTWARE_MODE__
         ui_enter_dfu();
 #endif
         return;
+#endif
       case S_BACKUP:  U.sd_armed = 0; dt_sd_result(dt_sd_backup(), " saved"); U.dirty = true; return;
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
