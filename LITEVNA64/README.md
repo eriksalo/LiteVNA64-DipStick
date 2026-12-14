@@ -237,6 +237,9 @@ unit, so at the first flash of a V0.2 file check these too:
    Switched on while plugged into a computer, the screen may stay blank for
    up to 1.5 s first (3 s at the very most) while the computer sets up USB.
    Note how long it is, and whether the computer then shows the serial port.
+10. Pick a band: Antenna Check says "Sweeping..." until that band's first
+    sweep is in, then shows its result. The same after changing Settings >
+    Reference, and after Cable Check. Note how long the wait is.
 
 ## Licence and credits
 

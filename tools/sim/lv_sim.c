@@ -120,6 +120,8 @@ static struct {
   int touch_jump, touch_reads;            // a panel that reads every other time this many pixels further down
   int touch_bounce, touch_gap_us;         // a finger that loses contact once in this many microseconds (0: never), for this long
   uint64_t touch_since;                   // when the finger now on the panel came down
+  int sweep_reads, key_reads;             // readings since the sweep began; times the jog was read since the last of them
+  int end_click;                          // a jog click to the right that begins as a sweep of this many readings is complete
   // how long the firmware leaves the jog and the panel unread
   uint64_t read_us, poll_end_us;          // the last time it read them (0: not since switch-on); when the main loop last ended a turn
   int read_skip, read_drew;               // the stretch now running: has a reason of its own, and is not counted; drew on the screen
@@ -251,7 +253,7 @@ static double complex sim_raw(double f)
   return ed + er * g / (1 - es * g);
 }
 
-void lv_sweep_begin(void) { sim_tick(US_CALL); }
+void lv_sweep_begin(void) { sim_tick(US_CALL); sim.sweep_reads = 0; }
 void lv_set_averaging(int n)
 {
   if (n && !sim.avg) { sim.avg_on_us = sim.us; if (sim.latch_arm == LATCH_AVERAGING) sim_latch(); }
@@ -266,6 +268,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   sim.captures += n;
   if (lv_usb_busy()) sim.busy_readings++;
   sim_tick((uint64_t)n * US_CAPTURE);
+  sim.sweep_reads++; sim.key_reads = 0;
   *re = *im = 0;
   if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
   double complex raw = sim_raw(hz);
@@ -325,7 +328,20 @@ static void sim_seen(void)
   if (!sim.seen) sim.seen_from = sim.us;
   sim.seen = 1; sim.seen_to = sim.us;
 }
-int lv_keys(void) { sim_tick(US_CALL); sim_levels(1); if (sim.keys) sim_seen(); return sim.keys; }
+int lv_keys(void)
+{
+  sim_tick(US_CALL);
+  // sweep() reads the jog after every reading, and dipstick_poll() once more when the sweep is
+  // complete. A click that begins at that last moment, 0.4 s long (for the test of it in section 14)
+  if (sim.end_click && sim.sweep_reads == sim.end_click && ++sim.key_reads == 2) {
+    sim.end_click = 0;
+    sim_event(sim.us, EV_KEYS, LV_KEY_RIGHT, 0);
+    sim_event(sim.us + 400000, EV_KEYS, 0, 0);
+  }
+  sim_levels(1);
+  if (sim.keys) sim_seen();
+  return sim.keys;
+}
 
 // The panel is glued to the glass: a touch at (x, y) of the picture is at the opposite corner of
 // the panel when the picture is turned. From there to the controller's two readings is the
@@ -871,7 +887,7 @@ static void section(const char *title, int saved)
   sim.init_result = 0;
   sim.usb_busy_from = sim.usb_busy_until = 0;
   sim.noise_off = sim.meas_fail = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
-  sim.touch_jump = sim.touch_reads = sim.touch_bounce = 0;
+  sim.touch_jump = sim.touch_reads = sim.touch_bounce = sim.end_click = 0;
   sim.touch_gap_us = 2500;
   if (saved == SAVED_ERASED) {
     sim_flash_writable(1);
@@ -1173,7 +1189,10 @@ static void t_calibrate_hf(void)
   expect("only that slot and the settings sector were written", sim.flash_hi == SLOT_ADDR(1) && flash_blank(RESULTS_ADDR, LV_FLASH_SECTOR));
   expect("no flash rule was broken", sim.flash_bad == 0);
   antenna(14.2e6, 20, 60);
+  sim.latch_arm = LATCH_FRAME;
   hold_right(); expect_view(V_CHECK, -1);             // the main key of the Calibrated screen
+  expect("its first frame says Sweeping...: the sweeps so far were made without this calibration", kept_says("CAL OK") && kept_says("Sweeping...") && !kept_says("BEST SWR 1"));
+  sim.latch_have = 0;
   idle(1);
   expect("with no band chosen it sweeps the whole calibrated range and finds the dip near 14.2 MHz",
          dt_band < 0 && frequency0 == 1500000 && frequency1 == 31000000 && fabs(U.res.f_dip - 14.2e6) <= getFrequencyStep() && says("CAL OK"));
@@ -1188,7 +1207,7 @@ static void t_check_20m(void)
   expect_view(V_MENU, M_CHECK);
   expect("with a calibration saved and no band chosen yet, it starts on the menu and sweeps the calibrated range",
          dt_band < 0 && frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201);
-  idle(1);                                            // left on the menu for one whole sweep (see the FAULT below)
+  idle(1);                                            // left on the menu for one whole sweep, of the whole range
   expect("the menu's Calibrate row now says OK", item(M_CAL, "Calibrate", "OK") && shown("OK") == 1 && !says("START HERE"));
   shot("menu_calibrated");
   hold_right(); expect_view(V_GROUPS, 0);
@@ -1200,10 +1219,11 @@ static void t_check_20m(void)
   sim.latch_arm = LATCH_FRAME;
   hold_right(); expect_view(V_CHECK, -1);
   expect("20m: sweep 13.825 to 14.525 MHz, target 14.175", dt_band == 5 && frequency0 == 13825000 && frequency1 == 14525000 && dt_target_freq == 14175000);
-  // U.have and U.res are left from the sweep before (here the whole range, where the target was
-  // 16.25 MHz and read HIGH) and are drawn under the new band's name until its first sweep is in
-  expect("FAULT, as observed: the first frame for 20m shows the last sweep's result, not Sweeping...",
-         kept_says("20m") && kept_says("BEST SWR") && kept_says("HIGH") && !kept_says("Sweeping..."));
+  // The sweep before was of the whole range, where the target was 16.25 MHz and read HIGH. A result
+  // is shown only while it comes from a whole sweep of the band and calibration in use (`swept` in
+  // dipstick.c), so that one is not drawn under the new band's name. (Until V0.2 it was.)
+  expect("the first frame for 20m says Sweeping... and gives no figures: no sweep of 20m is in yet",
+         kept_says("20m") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - 2:1 WIDTH - BAND EDGES - ") && !kept_says("HIGH"));
   shot_latch("check_20m_first_frame");
   uint64_t t0 = sim.us;
   idle(1);
@@ -1437,6 +1457,10 @@ static void t_charts_scan_saved(void)
   hold_left(); expect_view(V_MENU, M_SWR);
 
   section("12. Multi-band Scan", SAVED_KEPT);
+  // One sweep first, with the 2.4 GHz antenna of section 11 still on: that band's result is on the screen
+  idle(1);
+  expect("it starts in Antenna Check on 2.4 GHz", U.view == V_CHECK && dt_band == 26 && U.have);
+  check_reading("2.4 GHz", 2440e6, 1.50);
   antenna(14.2e6, 20, 60);
   tap_key("MENU"); expect_view(V_MENU, M_CHECK);
   tap_text("Multi-band Scan"); expect_view(V_MULTI, -1);
@@ -1444,8 +1468,13 @@ static void t_charts_scan_saved(void)
   expect("ten HF bands scanned, 20m best at 1.20 near 14.200, 40m HIGH", U.multi_n == 10 && U.multi_state[9] == 1 &&
          fabs(U.multi_swr[5] - 1.20) < 0.03 && says("1.20 \x80 14.") && item(3, "40m", "HIGH"));
   shot("multi_hf");
+  sim.latch_arm = LATCH_FRAME;
   tap_text("20m"); expect_view(V_CHECK, -1);
   expect("tapping the 20m row opens it in Antenna Check", dt_band == 5);
+  // (Until V0.2 that frame showed 2.4 GHz's result, the one that was on the screen before the scan, under the name 20m)
+  expect("whose first frame says Sweeping... and gives no figures: neither 2.4 GHz's result nor the scan's readings are 20m's",
+         kept_says("20m") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - 2:1 WIDTH - BAND EDGES - "));
+  sim.latch_have = 0;
   idle(1);
 
   section("13. Saved results", SAVED_KEPT);
@@ -1514,6 +1543,36 @@ static void t_tune(void)
   expect("3500 MHz is refused: Too high for this unit", U.view == V_KEYPAD && says("Too high for this unit"));
   tap_key("BACK"); expect_view(V_TUNE, -1);
   hold_left(); expect_view(V_MENU, M_TUNE);
+  // Tune Mode's readings are all of one frequency: they are no result for the band. Straight from
+  // there to Antenna Check, by two taps, there is no time for a sweep of the band in between
+  tap_text("Tune Mode"); expect_view(V_TUNE, -1);
+  idle(1);
+  tap_key("MENU");
+  sim.latch_arm = LATCH_FRAME;
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  expect("from Tune Mode straight to Antenna Check on 20m: the first frame says Sweeping..., and shows nothing made of Tune Mode's readings",
+         dt_band == 5 && kept_says("20m") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - "));
+  sim.latch_have = 0;
+  idle(1);
+  check_reading("20m after Tune Mode", 14.2e6, 1.20);
+
+  // A click that begins at the very moment a reading is complete: the frequency moves before that
+  // reading is taken in, and it is not the new frequency's. (dipstick_poll() takes a sweep in only
+  // if it is still of the band, or frequency, in use after the press that followed it.)
+  tap_key("MENU"); tap_text("Tune Mode"); expect_view(V_TUNE, -1);
+  hold_right();
+  idle(2);
+  freq_t on_dip = U.tune_f;
+  expect("Tune Mode on the dip again, step 100 kHz: SWR 1.20, and the best seen is 1.20", dt_tune_steps[U.tune_step] == 100000 && U.tune_have &&
+         fabs(U.tune_swr - 1.20) < 0.03 && fabs(U.tune_best - 1.20) < 0.03 && says("best 1.2"));
+  sim.end_click = sweep_points;
+  idle(1);
+  expect("a click right that begins just as a reading is complete moves the frequency up 100 kHz", U.tune_f == on_dip + 100000 && !sim.end_click && !sim.keys);
+  expect("and the reading that was complete, of the frequency before, is not shown for the new one: Measuring...", !U.tune_have && says("SWR Measuring..."));
+  idle(1);
+  note("100 kHz above the dip the SWR reads %.2f", U.tune_swr);
+  expect("the best seen there is that frequency's own SWR, about 1.4, not the 1.20 of the dip", U.tune_have && U.tune_swr > 1.3 && U.tune_best == U.tune_swr && !says("best 1.2"));
+  hold_left(); expect_view(V_MENU, M_TUNE);
 }
 
 static void t_settings(void)
@@ -1572,11 +1631,19 @@ static void t_settings(void)
   tap_text("ITU region");
   expect("then Region 2 again", dt_itu == DT_ITU_R2 && dt_band_hi(3) == 7300000);
 
+  // Two whole sweeps of 20m go by behind the Settings screen: Antenna Check has a result, against 50 ohm
+  idle(2);
+  expect("left on Settings for two sweeps, 20m has its result against 50 ohm: best SWR 1.20", U.have && fabs(U.res.swr - 1.20) < 0.03);
   tap_text("Reference");
   expect("Reference: 75 ohm, shown in the status bar", (DT_CFG_FLAGS & DT_FLAG_Z75) && says("75 \x7f"));
   shot("settings_75_ohm");
   resistor(75);
-  tap_key("MENU"); tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  tap_key("MENU");
+  sim.latch_arm = LATCH_FRAME;
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  expect("Antenna Check's first frame after that says Sweeping... and gives no figures: the result it had was worked out for 50 ohm",
+         kept_says("75 \x7f") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - 2:1 WIDTH - BAND EDGES - "));
+  sim.latch_have = 0;
   idle(1);
   expect("a 75 ohm resistor then reads SWR 1.00", fabs(U.res.swr - 1.0) < 0.02);
   shot("check_75_ohm");
@@ -1987,6 +2054,115 @@ static void t_finger_rests(void)
   }
 }
 
+static void t_belongs(void)
+{
+  char b[240];
+  section("25. Each result under its own band's name", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect("it starts in Antenna Check, calibrated", U.view == V_CHECK && dt_cal_ok());
+  tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m", 14.2e6, 1.20);
+  // Left for the menu and come back to with nothing changed, the result is still the band's own
+  tap_key("MENU");
+  sim.latch_arm = LATCH_FRAME;
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  expect("back from the menu with nothing changed, the first frame shows 20m's result at once", kept_says("20m") && kept_says("BEST SWR 1.2") && !kept_says("Sweeping..."));
+  sim.latch_have = 0;
+  // Which sweep the unit holds is told by its first and last frequency and its number of points
+  // (`swept` in dipstick.c). No screen changes one of the three alone, so each is changed here
+  // behind the screens' back: the result on the screen is then of another sweep, and is not shown.
+  static const char *const part[3] = {"first frequency", "last frequency", "number of points"};
+  for (int k = 0; k < 3; k++) {
+    freq_t f0 = frequency0, f1 = frequency1;
+    if (k == 0) frequency0 -= 1000;
+    if (k == 1) frequency1 += 1000;
+    if (k == 2) sweep_points = 101;
+    dt_render();
+    snprintf(b, sizeof b, "with only the sweep's %s changed, the result of the sweep before is not shown: Sweeping...", part[k]);
+    expect(b, says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - ") && !U.have);
+    frequency0 = f0; frequency1 = f1; sweep_points = 201;
+    idle(1);
+    snprintf(b, sizeof b, "20m, a sweep after its %s was put back", part[k]);
+    check_reading(b, 14.2e6, 1.20);
+  }
+  // A saved result compared from another band
+  tap_key("SAVE"); expect_view(V_SAVED, 0);
+  tap_key("MENU"); tap_text("Antenna Check");
+  tap_key(DT_KEY_UP);
+  idle(1);
+  expect("one band up, 17m, the same antenna reads HI", dt_band == 6 && says("17m") && says("HI"));
+  tap_key("MENU"); tap_text("Saved Results"); expect_view(V_SAVED, 0);
+  sim.latch_arm = LATCH_FRAME;
+  tap_key("COMPARE"); expect_view(V_CHECK, -1);
+  expect("COMPARE of the 20m result goes to 20m, and its first frame says Sweeping..., not 17m's reading",
+         dt_band == 5 && kept_says("COMPARE #1") && kept_says("20m") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - "));
+  sim.latch_have = 0;
+  idle(1);
+  check_reading("20m in COMPARE", 14.2e6, 1.20);
+  tap_key("CLEAR");
+  // Cable Check sweeps the whole HF range on its own, and leaves those readings behind
+  tap_key("MENU"); tap_text("Cable Check"); expect_view(V_CABLE, -1);
+  attach(DEV_OPEN);
+  tap_key("MEASURE");
+  expect("Cable Check with the bare OPEN on PORT 1 measures and gives a length", U.view == V_CABLE && (U.cab.flags & DT_CABLE_VALID) && !U.cab_busy);
+  antenna(14.2e6, 20, 60);
+  tap_key("MENU");
+  sim.latch_arm = LATCH_FRAME;
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  expect("Antenna Check's first frame after Cable Check says Sweeping...: those readings were of the whole range",
+         dt_band == 5 && kept_says("20m") && kept_says("Sweeping...") && !kept_says("BEST SWR 1"));
+  sim.latch_have = 0;
+  idle(1);
+  check_reading("20m after Cable Check", 14.2e6, 1.20);
+  // A calibration of this band begun and left before its first step. Its screen sweeps the range
+  // Antenna Check sweeps on 20m, without a calibration, and those sweeps are whole ones.
+  tap_key("MENU"); tap_text("Calibrate"); tap_text("This band only"); expect_view(V_CAL_STEP, -1);
+  expect("This band only sweeps what Antenna Check sweeps on 20m, 13.825 to 14.525 MHz in 201 points, with no calibration applied",
+         frequency0 == 13825000 && frequency1 == 14525000 && sweep_points == 201 && !(cal_status & CALSTAT_APPLY));
+  idle(2);
+  expect("behind the step's screen the sweeps go on, uncorrected: 0.1 or more from what is on PORT 1", sweep_error() > 0.1);
+  tap_key("BACK"); expect_view(V_CAL_SETUP, -1);
+  tap_key("MENU"); expect_view(V_MENU, M_CAL);
+  sim.latch_arm = LATCH_FRAME;
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  expect("left without measuring: Antenna Check has its calibration again, and its first frame says Sweeping...: no result is made of the uncorrected sweeps",
+         dt_band == 5 && dt_cal_ok() && kept_says("CAL OK") && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - "));
+  sim.latch_have = 0;
+  idle(1);
+  check_reading("20m after a calibration begun and left", 14.2e6, 1.20);
+}
+
+static void t_no_band(void)
+{
+  section("26. With no band chosen, Cable Check's sweep is not Antenna Check's result", SAVED_ERASED);
+  // With no band chosen Antenna Check sweeps the whole calibrated range, 1.5 to 31 MHz in 201
+  // points: the very sweep Cable Check makes for itself, of whatever is on PORT 1 then.
+  expect_view(V_MENU, M_CAL);
+  hold_right(); expect_view(V_CAL_SETUP, 0);
+  calibrate_by_jog(); expect_view(V_CAL_DONE, -1);
+  antenna(14.2e6, 20, 60);
+  hold_right(); expect_view(V_CHECK, -1);
+  idle(1);
+  expect("with no band chosen Antenna Check sweeps the calibrated range and shows the dip near 14.2 MHz",
+         dt_band < 0 && frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201 && U.have && fabs(U.res.f_dip - 14.2e6) <= getFrequencyStep() && says("BEST SWR 1."));
+  tap_key("MENU"); tap_text("Cable Check"); expect_view(V_CABLE, -1);
+  attach(DEV_OPEN);
+  tap_key("MEASURE");
+  expect("Cable Check, with the bare OPEN on PORT 1, sweeps that same range in as many points and gives a length",
+         (U.cab.flags & DT_CABLE_VALID) && !U.cab_busy && frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201 && (cal_status & CALSTAT_APPLY));
+  antenna(14.2e6, 20, 60);
+  tap_key("MENU"); expect_view(V_MENU, M_CABLE);
+  sim.latch_arm = LATCH_FRAME;
+  hold_left(); expect_view(V_CHECK, -1);
+  expect("Antenna Check's first frame after it says Sweeping...: the unit holds Cable Check's sweep of the OPEN, and the result from before is not drawn over it",
+         dt_band < 0 && kept_says("SWR AT TARGET Sweeping... BEST SWR - Z AT TARGET - "));
+  sim.latch_have = 0;
+  idle(1);
+  expect("one sweep later the dip near 14.2 MHz is back", U.have && fabs(U.res.f_dip - 14.2e6) <= getFrequencyStep() && says("BEST SWR 1."));
+  hold_left(); expect_view(V_MENU, M_CHECK);
+}
+
 int main(int argc, char **argv)
 {
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2024,8 +2200,10 @@ int main(int argc, char **argv)
   t_lost_click();
   t_touch_faults();
   t_finger_rests();
+  t_belongs();
+  t_no_band();
 
-  printf("25. Over the whole run\n");
+  printf("27. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);

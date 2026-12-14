@@ -15,7 +15,7 @@ cal_done_hf c3d0d82e8bce50d7
 check_whole_range 5c7dfb4348595ae8
 menu_calibrated ec2bb8f28619ec4c
 bands_hf c653a97b147421b7
-check_20m_first_frame 952622b13a1d2859
+check_20m_first_frame 9cfe3761e9aa174f
 check_20m fb48b5cd58d72fbe
 check_20m_load d4980986ffafba1c
 check_20m_nothing e4d69e03c271be6b

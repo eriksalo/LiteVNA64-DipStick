@@ -282,12 +282,27 @@ static void cal_interpolate(freq_t f, float c[3][2]) {
     }
 }
 
+// What the sweep in measured[0] was made with. DipStick may show a result only while it comes from
+// a whole sweep of the range in use now, with the reference (50 or 75 ohm) and the calibration
+// state in use now, made for the screens and not for a calibration step, a scan or Cable Check.
+// (Those end with `whole` at 0, and every change to a calibration's data passes through one: so
+// the data needs no mark of its own.) lv_sweep_current() says so, and dt_ui.c asks it each time
+// it draws. Until then the screens say Sweeping...
+static struct swept { freq_t f0, f1; uint16_t points, status; uint8_t z75, whole; } swept;
+static bool swept_same(void) {
+  return swept.f0 == frequency0 && swept.f1 == frequency1 && swept.points == sweep_points && swept.status == cal_status &&
+         swept.z75 == (DT_CFG_FLAGS_RAW & DT_FLAG_Z75);
+}
+static bool lv_sweep_current(void) { return swept.whole && swept_same(); }
+
 // One sweep into measured[0]. Returns false if the jog or a touch cut it short.
 static bool sweep(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
   float last[2] = {0, 0};                              // the last good raw reading
+  if (!swept_same())                                   // measured[0] is about to hold another sweep: not whole yet
+    swept = (struct swept){frequency0, frequency1, (uint16_t)n, cal_status, DT_CFG_FLAGS_RAW & DT_FLAG_Z75, 0};
   lv_sweep_begin();
   for (int i = 0; i < n; i++) {
     // A computer setting up the USB link must be answered within milliseconds, and a reading
@@ -312,6 +327,7 @@ static bool sweep(bool break_on_operation) {
       if (operation_requested) return false;
     }
   }
+  swept.whole = break_on_operation;                    // a sweep made for one screen's own use is not the result of the band
   return true;
 }
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
@@ -660,7 +676,7 @@ void dipstick_poll(void) {
   input_poll();
   dt_ui_input();
   operation_requested = OP_NONE;
-  if (completed) redraw_request |= REDRAW_PLOT;
+  if (completed && lv_sweep_current()) redraw_request |= REDRAW_PLOT;   // not if that press changed the band
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
 }

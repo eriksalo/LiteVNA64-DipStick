@@ -481,6 +481,11 @@ static void dt_build_model(void) {
   M.sel = U.sel;
   M.z75 = (DT_CFG_FLAGS & DT_FLAG_Z75) != 0;
   M.help = dt_help_text(U.view) != NULL;
+#ifdef DT_LITEVNA
+  // A result is shown only while it comes from a whole sweep of the band, the calibration and the
+  // reference in use now (LITEVNA64/dipstick.c keeps track). Until then: Sweeping...
+  if (!lv_sweep_current()) { U.have = false; U.tune_have = 0; }
+#endif
   switch (U.view) {
   case V_HELP:
     M.screen = DT_SCR_HELP; M.title = "HELP";
