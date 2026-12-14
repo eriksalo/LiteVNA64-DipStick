@@ -2,8 +2,9 @@
 # One check for the PC simulators of the full-screen DipStick: builds and runs
 # the LiteVNA 64 simulator (lv_sim.c: the port's real code on a stand-in board)
 # and the three dt_sim builds (H4, V2_2, F_V2), all with the address and
-# undefined-behaviour sanitizers, as CI does. Linux or WSL with gcc. From
-# anywhere:
+# undefined-behaviour sanitizers, as CI does. The LiteVNA script runs twice,
+# the second time with a few presses added to one section, to show that its
+# sections do not depend on one another. Linux or WSL with gcc. From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
@@ -43,9 +44,10 @@ build() {
     return 1
   fi
 }
-# run NAME PROGRAM ARGS...: passes if it exits 0 in time and prints its ALL PASSED line
+# run NAME PROGRAM ARGS...: passes if it exits 0 in time and prints its ALL PASSED line.
+# The output is kept as out_lv/log/PROGRAM.log, or under the name in LOG if that is set
 run() {
-  local name=$1 prog=$2 log="out_lv/log/$2.log" rc; shift 2
+  local name=$1 prog=$2 log="out_lv/log/${LOG:-$2}.log" rc; shift 2
   [ -x "./$prog" ] || return 1
   timeout -k 5 "$LIMIT" "./$prog" "$@" > "$log" 2>&1; rc=$?
   if [ "$rc" -eq 0 ] && grep -a -q "ALL PASSED" "$log"; then
@@ -58,11 +60,28 @@ run() {
 }
 
 mkdir -p out out_lv/log || { echo FAIL; exit 1; }
-rm -f out_lv/*.ppm
+rm -f out_lv/*.ppm out_lv/log/*.log
 
 # shellcheck disable=SC2086
 build "LiteVNA 64" lv_sim $LV_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
 run "LiteVNA 64" lv_sim --check lv_golden.txt
+# Once more, with presses that change nothing added where section 4 starts: the section that makes
+# the first calibration. No section of the script may depend on how long an earlier one took or on
+# how many presses it made (lv_sim.c, section()), so from section 5 on the two runs must print the
+# same: every claim, every figure, every picture's fingerprint and what is in flash.
+D=4
+LOG=lv_sim_disturbed
+run "LiteVNA 64, section $D disturbed" lv_sim --disturb $D
+LOG=
+later() { sed -n "/^$((D + 1))\. /,\$p" "out_lv/log/$1.log" | grep -a -v '^golden: \|no picture was saved'; }
+if grep -a -q "ALL PASSED" out_lv/log/lv_sim.log 2> /dev/null && grep -a -q "ALL PASSED" out_lv/log/lv_sim_disturbed.log 2> /dev/null; then
+  if [ -n "$(later lv_sim | head -n 1)" ] && cmp -s <(later lv_sim) <(later lv_sim_disturbed); then
+    echo "ok   LiteVNA 64: sections $((D + 1)) and later are the same with section $D disturbed"
+  else
+    bad "LiteVNA 64: presses added to section $D changed a later section (the plain run <, the disturbed one >)"
+    diff <(later lv_sim) <(later lv_sim_disturbed) | cut -c1-300 | head -n 20
+  fi
+fi
 
 build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
 run "H4" dt_sim --check h4_golden.txt

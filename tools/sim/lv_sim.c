@@ -1,11 +1,12 @@
 /*
  * PC simulator for DipStick on the LiteVNA 64 (the port in LITEVNA64/).
  *
- * Compiles the port's real dipstick.c (and with it dt_analyzer.c and dt_ui.c)
- * together with the real dt_screens.c, dt_gfx.c and dt_fonts.c, against a
- * stand-in for the board: this file supplies every function of
- * LITEVNA64/board.h. A script then uses the unit the way a person does, by
- * jog and by touch, checks each claim and saves each screen.
+ * Compiles the port's real dipstick.c (and with it every file that one
+ * includes, dt_analyzer.c and dt_ui.c among them) together with the real
+ * dt_screens.c, dt_gfx.c and dt_fonts.c, against a stand-in for the board:
+ * this file supplies every function of LITEVNA64/board.h. A script then uses
+ * the unit the way a person does, by jog and by touch, checks each claim and
+ * saves each screen.
  *
  *  - Time is simulated: lv_ms() and lv_sleep_ms() move a clock, a reading costs
  *    what it costs on the unit, and nothing really waits.
@@ -17,6 +18,20 @@
  *    enforced, and the unit can be switched off and on.
  *  - The LCD is a 320 x 480 picture, saved to out_lv/ under the name the script
  *    gives it and fingerprinted (golden.h: --check FILE, --update FILE).
+ *  - The script is a list of numbered sections, and no section depends on how
+ *    long an earlier one took or on how many presses it made: each starts by
+ *    switching the unit off and on, with the clock at 0 and the noise and the
+ *    pauses between presses started from the section's own name (section()).
+ *    What a section does get from the ones before it is what they saved in
+ *    flash and what they left on PORT 1.
+ *
+ * Two options run the same script a little differently, to show that it does
+ * not pass by luck. Neither compares or saves pictures.
+ *    --disturb N   a few harmless presses more at the start of section N.
+ *                  Everything the run prints from section N+1 on must be the
+ *                  same as without them; check_lv.sh compares the two.
+ *    --salt N      other noise and other pauses between presses, in every
+ *                  section. Every claim must hold for any N.
  *
  * Build and run with tools/sim/check_lv.sh: the compiler flags are written
  * there and nowhere else. Linux only (the flash area is mapped at 0x08050000).
@@ -62,7 +77,7 @@
 #define US_CALL      5            // lv_ms() and the other short calls
 #define US_LOOP      20           // AetherVNA's main loop around dipstick_poll()
 
-enum { DEV_NOTHING, DEV_OPEN, DEV_SHORT, DEV_LOAD, DEV_RESISTOR, DEV_ANTENNA };
+enum { DEV_NOTHING, DEV_OPEN, DEV_SHORT, DEV_LOAD, DEV_RESISTOR, DEV_ANTENNA, DEV_READS_AS };
 enum { HALT_NONE, HALT_POWER_CUT, HALT_BOOTLOADER, HALT_STUCK };
 enum { EV_KEYS, EV_TOUCH, EV_LIFT };
 enum { LATCH_OFF, LATCH_BLIT, LATCH_FRAME, LATCH_AVERAGING, LATCH_TIME };   // keep the picture: before the next frame, after it, ...
@@ -73,6 +88,7 @@ enum { LATCH_OFF, LATCH_BLIT, LATCH_FRAME, LATCH_AVERAGING, LATCH_TIME };   // k
 #define SIM_EVENTS  64
 #define SIM_TEXTS   160
 #define SIM_TEXT_LEN 72
+#define SIM_VIEWS   24               // room for every screen dt_ui.c has
 
 // Everything the simulator itself has to remember. It is the one thing (with the
 // fingerprint table) that switching the unit off and on does not put back.
@@ -87,19 +103,25 @@ static struct {
   uint64_t usb_busy_from, usb_busy_until;  // a computer setting up the USB link
   // PORT 1
   int dev;
-  double dev_f, dev_q, dev_r;
+  double dev_f, dev_q, dev_r, dev_x;
   int noise_off, avg, meas_fail;          // meas_fail: this many readings fail, once `readings` has passed fail_after
-  uint32_t rng;
+  uint32_t seed, rng, rng_cal;            // the section's seed; the noise of ordinary readings, and of a calibration step's
   long captures, readings, fail_after, busy_readings;   // busy_readings: taken while the computer was setting up USB
   uint64_t avg_on_us, avg_took_us;        // when averaging was last forced, and for how long
   // jog and touch, as levels
   struct { uint64_t t; int kind, a, b; } ev[SIM_EVENTS];
   int n_ev, keys, touch, touch_x, touch_y;
-  int seen, unseen, gestures;             // was a press read, from when to when, and how many never were
+  struct { int on, kind, a, b; uint64_t t, us; } wait;   // a press that begins when the unit next reads its inputs, from t on
+  int seen, unseen, gestures, made;       // was a press read, from when to when; how many never were; pause number; presses made
   uint64_t seen_from, seen_to;
   uint64_t script_end;
   double touch_gain[2], touch_off[2];     // a panel that differs from AetherVNA's bench unit
   int click_in_redraw;
+  int touch_jump, touch_reads;            // a panel that reads every other time this many pixels further down
+  // how long the firmware leaves the jog and the panel unread
+  uint64_t read_us, poll_end_us;          // the last time it read them (0: not since switch-on); when the main loop last ended a turn
+  int read_skip, read_drew;               // the stretch now running: has a reason of its own, and is not counted; drew on the screen
+  uint64_t unread[2][SIM_VIEWS];          // the longest stretch that ended on each screen: [0] only measuring, [1] with drawing in it
   // screen
   uint16_t fb[LV_H][LV_W], latch[LV_H][LV_W];
   int rot_alt, backlight, capture, lcd_bad;
@@ -122,7 +144,7 @@ static struct {
   // the rest of the board
   int vbat_mv, bootloader;
   // the test run
-  int fails;
+  int fails, salt, disturb;               // --salt and --disturb, 0 without
 } sim;
 
 static void sim_latch(void);
@@ -156,7 +178,12 @@ static void sim_tick(uint64_t us)
 //------------------------------------------------------------------------------
 uint32_t lv_ms(void) { sim_tick(US_CALL); return (uint32_t)(sim.us / 1000); }
 void lv_sleep_ms(uint32_t ms) { sim_tick((uint64_t)ms * 1000); }
-int lv_usb_busy(void) { return sim.us >= sim.usb_busy_from && sim.us < sim.usb_busy_until; }
+int lv_usb_busy(void)
+{
+  int busy = sim.us >= sim.usb_busy_from && sim.us < sim.usb_busy_until;
+  if (busy) sim.read_skip = 1;            // the firmware waits on purpose
+  return busy;
+}
 int lv_vbat_mv(void) { sim_tick(US_CALL); return sim.vbat_mv; }
 void lv_bootloader(void) { sim.bootloader++; sim_halt(HALT_BOOTLOADER); }
 
@@ -173,12 +200,12 @@ int lv_init(void)
 //------------------------------------------------------------------------------
 // PORT 1 and the test set behind it
 //------------------------------------------------------------------------------
-static double sim_noise(void)             // close to normal, variance 1
+static double sim_noise(uint32_t *rng)    // close to normal, variance 1
 {
   double s = 0;
   for (int i = 0; i < 4; i++) {
-    sim.rng ^= sim.rng << 13; sim.rng ^= sim.rng >> 17; sim.rng ^= sim.rng << 5;
-    s += sim.rng / 4294967296.0;
+    *rng ^= *rng << 13; *rng ^= *rng >> 17; *rng ^= *rng << 5;
+    s += *rng / 4294967296.0;
   }
   return (s - 2.0) * 1.7320508;
 }
@@ -195,6 +222,9 @@ static double complex sim_port(double f)
     case DEV_ANTENNA:  // one series resonance: dev_r ohms at dev_f, quality factor dev_q
       z = sim.dev_r * (1 + _Complex_I * sim.dev_q * (f / sim.dev_f - sim.dev_f / f));
       return (z - 50) / (z + 50);
+    case DEV_READS_AS: // no real part: whatever this unit, with the calibration it holds, reads as dev_r + j dev_x ohms
+      z = sim.dev_r + _Complex_I * sim.dev_x;
+      return (z - 50) / (z + 50);
   }
   z = 1 / (_Complex_I * 2 * M_PI * f * 0.05e-12);    // nothing fitted: the bare connector, about 0.05 pF
   return (z - 50) / (z + 50);
@@ -210,9 +240,11 @@ static void sim_test_set(double f, double complex *ed, double complex *es, doubl
   *es = (0.06 + 0.10 * x) * cexp(_Complex_I * (0.8 + 5.0 * x));
   *er = (0.62 - 0.18 * x) * cexp(_Complex_I * (0.9 + 0.3 * x - 2 * M_PI * f * 1.13e-9));
 }
+static double complex sim_uncorrected(double f, double complex g);   // after the port, below: it needs the calibration in use
 static double complex sim_raw(double f)
 {
   double complex ed, es, er, g = sim_port(f);
+  if (sim.dev == DEV_READS_AS) return sim_uncorrected(f, g);
   sim_test_set(f, &ed, &es, &er);
   return ed + er * g / (1 - es * g);
 }
@@ -222,6 +254,7 @@ void lv_set_averaging(int n)
 {
   if (n && !sim.avg) { sim.avg_on_us = sim.us; if (sim.latch_arm == LATCH_AVERAGING) sim_latch(); }
   if (!n && sim.avg) sim.avg_took_us = sim.us - sim.avg_on_us;
+  if (n) sim.read_skip = 1;               // a calibration step reads neither jog nor panel, and says so on the screen
   sim.avg = n;
 }
 int lv_measure_s11(uint32_t hz, float *re, float *im)
@@ -235,8 +268,12 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
   double complex raw = sim_raw(hz);
   double sd = sim.noise_off ? 0 : 2e-4 / sqrt(n);
-  *re = (float)(creal(raw) + sd * sim_noise());
-  *im = (float)(cimag(raw) + sd * sim_noise());
+  // A calibration step (the only readings with the averaging forced) takes its noise from a run
+  // of its own. Its readings are what ends up in flash, and so in every later section: this way
+  // they do not depend on how many background sweeps went by before the step was started.
+  uint32_t *rng = sim.avg ? &sim.rng_cal : &sim.rng;
+  *re = (float)(creal(raw) + sd * sim_noise(rng));
+  *im = (float)(cimag(raw) + sd * sim_noise(rng));
   return 0;
 }
 
@@ -251,8 +288,24 @@ static void sim_event(uint64_t t, int kind, int a, int b)
   sim.ev[i].t = t; sim.ev[i].kind = kind; sim.ev[i].a = a; sim.ev[i].b = b;
   if (t > sim.script_end) sim.script_end = t;
 }
-static void sim_levels(void)
+static int sim_view(void);                // the screen DipStick is on, or -1 (after the port, below)
+
+// `reading`: the firmware is reading the jog or the panel at this moment
+static void sim_levels(int reading)
 {
+  if (reading) {
+    // How long since it last did, kept per screen. Not counted: the time up to the first reading
+    // after switch-on, a calibration step, a wait for USB, and what the script ran itself.
+    int v = sim_view(), drew = sim.read_drew;
+    uint64_t unread = sim.us - sim.read_us;
+    if (sim.read_us && !sim.read_skip && v >= 0 && v < SIM_VIEWS && unread > sim.unread[drew][v]) sim.unread[drew][v] = unread;
+    sim.read_us = sim.us; sim.read_skip = sim.read_drew = 0;
+  }
+  if (reading && sim.wait.on && sim.us >= sim.wait.t) {   // the press that waited for this (press_when_read)
+    sim.wait.on = 0;
+    sim_event(sim.us, sim.wait.kind, sim.wait.a, sim.wait.b);
+    sim_event(sim.us + sim.wait.us, sim.wait.kind == EV_KEYS ? EV_KEYS : EV_LIFT, 0, 0);
+  }
   while (sim.n_ev && sim.ev[0].t <= sim.us) {
     if (sim.ev[0].kind == EV_KEYS) sim.keys = sim.ev[0].a;
     else if (sim.ev[0].kind == EV_TOUCH) { sim.touch = 1; sim.touch_x = sim.ev[0].a; sim.touch_y = sim.ev[0].b; }
@@ -267,7 +320,7 @@ static void sim_seen(void)
   if (!sim.seen) sim.seen_from = sim.us;
   sim.seen = 1; sim.seen_to = sim.us;
 }
-int lv_keys(void) { sim_tick(US_CALL); sim_levels(); if (sim.keys) sim_seen(); return sim.keys; }
+int lv_keys(void) { sim_tick(US_CALL); sim_levels(1); if (sim.keys) sim_seen(); return sim.keys; }
 
 // The panel is glued to the glass: a touch at (x, y) of the picture is at the opposite corner of
 // the panel when the picture is turned. From there to the controller's two readings is the
@@ -275,12 +328,13 @@ int lv_keys(void) { sim_tick(US_CALL); sim_levels(); if (sim.keys) sim_seen(); r
 int lv_touch_raw(int *a, int *b)
 {
   sim_tick(US_CALL);
-  sim_levels();
+  sim_levels(1);
   if (!sim.touch) return 0;
   sim_seen();
   sim_tick(300);
+  int jump = sim.touch_reads++ & 1 ? sim.touch_jump : 0;
   int px = sim.rot_alt ? LV_W - 1 - sim.touch_x : sim.touch_x;
-  int py = sim.rot_alt ? LV_H - 1 - sim.touch_y : sim.touch_y;
+  int py = sim.rot_alt ? LV_H - 1 - (sim.touch_y + jump) : sim.touch_y + jump;
   double lx = py + 0.5, ly = LV_W - 1 - px + 0.5;        // the layout grid on its side
   double first = (ly + 35.39) / 0.094118, second = (lx - 519.89) / -0.131839;
   first = first * sim.touch_gain[0] + sim.touch_off[0];
@@ -306,6 +360,7 @@ static void sim_latch(void)               // keep the picture as it is at this m
 static void sim_lcd_cost(int w, int h)
 {
   if (sim.capture) sim.capture_px += (long)w * h;
+  sim.read_drew = 1;
   sim_tick((uint64_t)w * h * US_PIXEL);
 }
 static int sim_lcd_inside(int x, int y, int w, int h)
@@ -482,6 +537,20 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
 #undef I                                  // complex.h's; the maths above uses _Complex_I
 #include "../../LITEVNA64/dipstick.c"
 
+static int sim_view(void) { return U.active ? (int)U.view : -1; }
+
+// The raw reading that DipStick, with the calibration it has in use, corrects to the reflection g:
+// apply_error_term() the other way round
+static double complex sim_uncorrected(double f, double complex g)
+{
+  float c[3][2];
+  cal_interpolate((freq_t)f, c);
+  double complex ed = c[ETERM_ED][0] + _Complex_I * c[ETERM_ED][1];
+  double complex es = c[ETERM_ES][0] + _Complex_I * c[ETERM_ES][1];
+  double complex er = c[ETERM_ER][0] + _Complex_I * c[ETERM_ER][1];
+  return ed + g * er / (1 - g * es);
+}
+
 //------------------------------------------------------------------------------
 // Off and on. A reset puts every variable of the firmware back to its start
 // value, and nothing else does that reliably: so the program's whole data area
@@ -553,12 +622,14 @@ static int about(uint64_t us, double seconds) { return fabs(us / 1e6 - seconds) 
 static int poll(void)
 {
   if (!sim.powered) return 0;
+  if (sim.us != sim.poll_end_us) sim.read_skip = 1; // the script ran something itself meanwhile (a console command)
   sim.deadline = sim.us + 600 * 1000 * MS;          // nothing in DipStick takes ten minutes
   if (setjmp(sim.halt)) { sim.in_poll = 0; return 0; }
   sim.in_poll = 1;
   dipstick_poll();
   sim.in_poll = 0;
   sim.us += US_LOOP;
+  sim.poll_end_us = sim.us;
   return 1;
 }
 // Left alone for n turns of the main loop: n sweeps, when nothing is pressed
@@ -569,9 +640,13 @@ static void run(void)
   long turns = 0;
   do {
     if (!poll()) return;
-    sim_levels();
-    if (++turns > 5000000) { printf("  FAIL the script is stuck\n"); sim.fails++; return; }
-  } while (sim.n_ev || sim.keys || sim.touch || sim.us < sim.script_end);
+    sim_levels(0);
+    if (++turns > 5000000) {
+      printf("  FAIL the script is stuck%s\n", sim.wait.on ? ": the unit never read its jog and panel" : "");
+      sim.fails++;
+      return;
+    }
+  } while (sim.n_ev || sim.wait.on || sim.keys || sim.touch || sim.us < sim.script_end);
 }
 static void jog_at(int after_ms, int mask, int ms)
 {
@@ -585,34 +660,32 @@ static void touch_at(int after_ms, int x, int y, int ms)
 }
 // The firmware reads the jog and the panel between readings, not while a frame goes out or a
 // calibration step measures. A press that comes and goes in such a stretch is never read, or is
-// read once as it ends and dropped by the debounce (20 ms for the jog, 3 ms for the panel). A
-// person sees that nothing happened and presses again: so do these, and the script counts them.
+// read once as it ends and dropped by the debounce (20 ms for the jog, 3 ms for the panel).
+// jog_at() and touch_at() above press at a set time whatever the unit is doing, and the tests of
+// lost presses are made with them. The presses that only get the script from one screen to the
+// next are made as a person makes them, when the unit is seen to be listening: they begin at the
+// moment the firmware next reads its inputs after the pause. Such a press cannot be lost through
+// timing, so one that is not read is a failure.
 static int was_read(int debounce_ms) { return sim.seen && sim.seen_to - sim.seen_from >= debounce_ms * MS; }
-static void again(const char *what)
-{
-  sim.unseen++;
-  printf("       (a %s was lost: the unit was not reading while it lasted. Made again.)\n", what);
-}
 // People are not in step with the unit: the pause before a press is 0.3 to 0.9 s, never twice the same
 static int gap(void) { return T_GAP + sim.gestures++ % 600 * 131 % 600; }
-static void press(int mask, int ms)
+static void press_when_read(int kind, int a, int b, int ms, int debounce_ms, const char *what)
 {
-  for (int i = 0; i < 5; i++) {
-    sim.seen = 0;
-    jog_at(gap(), mask, ms); run();
-    if (was_read(20) || !sim.powered) return;
-    again("jog press");
-  }
+  sim.seen = 0; sim.made++;
+  sim.wait.kind = kind; sim.wait.a = a; sim.wait.b = b;
+  sim.wait.t = sim.us + gap() * MS; sim.wait.us = ms * MS;
+  sim.wait.on = 1;
+  run();
+  int began = !sim.wait.on;
+  sim.wait.on = 0;
+  if (!sim.powered || (began && was_read(debounce_ms))) return;
+  sim.unseen++;
+  if (!began) return;                                 // the unit never read its inputs: run() has said so
+  sim.fails++;
+  printf("  FAIL a %s made while the unit was reading its inputs was not read\n", what);
 }
-static void tap_for(int x, int y, int ms)
-{
-  for (int i = 0; i < 5; i++) {
-    sim.seen = 0;
-    touch_at(gap(), x, y, ms); run();
-    if (was_read(3) || !sim.powered) return;
-    again("tap");
-  }
-}
+static void press(int mask, int ms) { press_when_read(EV_KEYS, mask, 0, ms, 20, "jog press"); }
+static void tap_for(int x, int y, int ms) { press_when_read(EV_TOUCH, x, y, ms, 3, "tap"); }
 static void click_right(void) { press(LV_KEY_RIGHT, T_CLICK); }
 static void click_left(void)  { press(LV_KEY_LEFT, T_CLICK); }
 static void hold_right(void)  { press(LV_KEY_RIGHT, T_HOLD); }      // the push: select
@@ -682,20 +755,23 @@ static int item(int i, const char *label, const char *value)
 static void touch_landed(int *x, int *y) { int lx, ly; touch_position(&lx, &ly); dt_touch_to_portrait(lx, ly, x, y); }
 
 // PORT 1
-static void attach(int dev) { sim.dev = dev; sim.rng = SIM_SEED; }
+static void attach(int dev) { sim.dev = dev; sim.rng = sim.seed; }
 static void antenna(double hz, double q, double ohms) { sim.dev_f = hz; sim.dev_q = q; sim.dev_r = ohms; attach(DEV_ANTENNA); }
 static void resistor(double ohms) { sim.dev_r = ohms; attach(DEV_RESISTOR); }
-// The largest distance, over the last full sweep, between what DipStick holds and what is on PORT 1
-static double sweep_error(void)
+// The distance, for point i of the last sweep, between what DipStick holds and what is on PORT 1
+static double point_error(int i)
+{
+  double complex g = sim_port(getFrequency(i));
+  return hypot(measured[0][i][0] - creal(g), measured[0][i][1] - cimag(g));
+}
+// The largest such distance over the last full sweep (point `but` left out, if there is such a point)
+static double sweep_error_but(int but)
 {
   double worst = 0;
-  for (int i = 0; i < sweep_points; i++) {
-    double complex g = sim_port(getFrequency(i));
-    double e = hypot(measured[0][i][0] - creal(g), measured[0][i][1] - cimag(g));
-    if (e > worst) worst = e;
-  }
+  for (int i = 0; i < sweep_points; i++) if (i != but && point_error(i) > worst) worst = point_error(i);
   return worst;
 }
+static double sweep_error(void) { return sweep_error_but(-1); }
 
 // Does DipStick hold, for point i of the sweep, the reading of point `of` (corrected as point i
 // is)? For sweeps made without noise: next-door points then differ by far more than rounding.
@@ -712,7 +788,7 @@ static int point_holds(int i, int of)
 static void power_off(void)
 {
   sim.powered = 0;
-  sim.n_ev = sim.keys = sim.touch = 0;
+  sim.n_ev = sim.wait.on = sim.keys = sim.touch = 0;
   sim.script_end = 0;
   memset(sim.fb, 0, sizeof sim.fb);
   sim.n_txt = sim.n_lvt = 0;
@@ -722,20 +798,87 @@ static void power_on(void)
   power_off();
   sim_statics_call(1);
   sim.us = 0; sim.powered = 1; sim.halt_why = HALT_NONE;
+  sim.read_us = 0;
   sim.rot_alt = sim.backlight = sim.avg = sim.capture = 0;
-  sim.rng = SIM_SEED;
+  sim.rng = sim.seed;
   sim.latch_arm = LATCH_BLIT; sim.latch_have = 0;     // the power-on screen, as it is when the menu starts to cover it
 }
 static void off_on(void) { power_on(); poll(); }      // and the first turn of the main loop: start-up
+
+// The start of a numbered section of the script. Whatever the sections before it did, and however
+// long they took, the unit is in the same state here: just switched on (so every variable of the
+// firmware is at its start value and the clock at 0), with the noise, a calibration step's noise
+// and the run of pauses between presses each started from the section's name (the number in front
+// is left out, so a section put in ahead of this one changes nothing in it), and nothing left
+// scripted. Two things do come from earlier sections: what is on PORT 1, and, with SAVED_KEPT, the
+// saved data in flash. Neither depends on how long anything took: a calibration step's readings
+// have their own noise (lv_measure_s11). With SAVED_ERASED the unit is as it was when the run
+// began: nothing saved, and the touch panel the port's own touch map fits.
+enum { SAVED_ERASED, SAVED_KEPT };
+static uint32_t seed_of(const char *name, char salt)
+{
+  uint32_t h = 2166136261u;                           // FNV-1a
+  for (const char *p = name; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+  h = (h ^ (uint8_t)salt) * 16777619u;
+  if (sim.salt) h = (h ^ (uint32_t)sim.salt) * 16777619u;   // --salt
+  return h ? h : SIM_SEED;                            // the noise generator cannot start from 0
+}
+// What a section is handed by the ones before it, as one line of the log: if this line and all that
+// follow are the same in two runs, nothing an earlier section did differently has reached this one
+static void handed_on(const char *when)
+{
+  static const char *const part[] = {"nothing", "the OPEN", "the SHORT", "the LOAD"};
+  char on_port[80];
+  if (sim.dev == DEV_ANTENNA) snprintf(on_port, sizeof on_port, "an antenna, %.3f MHz, Q %.0f, %.0f ohm", sim.dev_f / 1e6, sim.dev_q, sim.dev_r);
+  else if (sim.dev == DEV_RESISTOR) snprintf(on_port, sizeof on_port, "%.0f ohm", sim.dev_r);
+  else if (sim.dev == DEV_READS_AS) snprintf(on_port, sizeof on_port, "a part made to read %.0f %+.0fj ohm", sim.dev_r, sim.dev_x);
+  else snprintf(on_port, sizeof on_port, "%s", part[sim.dev]);
+  printf("       %s: saved data %08x; on PORT 1 %s; touch panel %.2f %+.0f, %.2f %+.0f\n", when,
+         (unsigned)golden_hash(SIM_FLASH, SIM_FLASH_SIZE), on_port, sim.touch_gain[0], sim.touch_off[0], sim.touch_gain[1], sim.touch_off[1]);
+}
+// --disturb: presses that change nothing the unit keeps, made where a section starts. They shift the
+// clock, the pauses and the noise of everything the section does after them. (Not counted in the
+// total at the end of the run, so that line compares too.)
+static void disturb(void)
+{
+  int made = sim.made, menu = U.view == V_MENU;
+  printf("       (disturbed here: %stwice a click and a click back, two sweeps left alone)\n", menu ? "a tap where nothing is, " : "");
+  if (menu) tap(DT_W - 20, 8);                        // the right half of the status bar: on the menu nothing is there
+  click_right(); click_left(); click_right(); click_left();
+  idle(2);
+  sim.made = made;
+}
+static void section(const char *title, int saved)
+{
+  const char *name = title + strspn(title, "0123456789. ");
+  printf("%s\n", title);
+  sim.seed = seed_of(name, 'n');
+  sim.rng_cal = seed_of(name, 'c');
+  sim.gestures = (int)(seed_of(name, 'g') % 600);
+  sim.init_result = 0;
+  sim.usb_busy_from = sim.usb_busy_until = 0;
+  sim.noise_off = sim.meas_fail = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
+  sim.touch_jump = sim.touch_reads = 0;
+  if (saved == SAVED_ERASED) {
+    sim_flash_writable(1);
+    memset(SIM_FLASH, 0xFF, SIM_FLASH_SIZE);
+    sim_flash_writable(0);
+    sim.touch_gain[0] = sim.touch_gain[1] = 1; sim.touch_off[0] = sim.touch_off[1] = 0;
+  }
+  handed_on("starts with");
+  off_on();
+  if (sim.disturb == atoi(title)) disturb();
+}
 
 // Screenshots
 static void save_picture(const char *name, uint16_t px[LV_H][LV_W])
 {
   char path[96];
   snprintf(path, sizeof path, "out_lv/%s.ppm", name);
-  FILE *f = fopen(path, "wb");
-  if (!f) { printf("  FAIL can't write %s\n", path); sim.fails++; }
-  else {
+  int keep = !sim.salt && !sim.disturb;               // with either, out_lv/ is left with the pictures of the plain run
+  FILE *f = keep ? fopen(path, "wb") : NULL;
+  if (keep && !f) { printf("  FAIL can't write %s\n", path); sim.fails++; }
+  if (f) {
     fprintf(f, "P6 %d %d 255\n", LV_W, LV_H);
     for (int y = 0; y < LV_H; y++) for (int x = 0; x < LV_W; x++) {
       uint16_t v = px[y][x];
@@ -748,6 +891,7 @@ static void save_picture(const char *name, uint16_t px[LV_H][LV_W])
     if (!strcmp(golden_got[i].name, name)) { printf("  FAIL two screenshots are called %s\n", name); sim.fails++; }
   if (golden_n >= GOLDEN_MAX) { printf("  FAIL %s: more screenshots than golden.h holds (%d)\n", name, GOLDEN_MAX); sim.fails++; }
   golden_add(name, px, sizeof sim.fb);
+  printf("       picture %s %016llx\n", name, (unsigned long long)golden_hash(px, sizeof sim.fb));
 }
 static void shot(const char *name)
 {
@@ -768,33 +912,46 @@ static int flash_blank(uint32_t addr, uint32_t len)
   return 1;
 }
 
+// How far from its dip the antenna on PORT 1 stays within 0.01 of its lowest SWR
+static double dip_flat_hz(void)
+{
+  double hz = 0, g0 = cabs(sim_port(sim.dev_f)), least = (1 + g0) / (1 - g0);
+  if (sim.dev != DEV_ANTENNA) return 0;
+  for (;; hz += sim.dev_f * 1e-5) {
+    double g = cabs(sim_port(sim.dev_f + hz));
+    if ((1 + g) / (1 - g) > least + 0.01) return hz;
+  }
+}
 // Antenna Check after a full sweep, read off the screen: the BEST SWR line must give the antenna's
-// own SWR to 0.03 and its frequency to one sweep step or 0.05%, whichever is more (the bottom of
-// a dip is flat, and the noise decides which point of it reads lowest)
-static void check_reading(const char *band, double hz, double swr_at_dip)
+// own SWR to 0.03, and a frequency on the flat bottom of its dip, where the antenna itself is within
+// 0.01 of that SWR (which point of the bottom reads lowest is for the noise to decide), or one
+// sweep step off if that is more. `but`: a point of the sweep that is known to hold something else
+// than its own reading, or -1
+static void check_reading_but(const char *band, double hz, double swr_at_dip, int but)
 {
   char b[240];
   const char *line = "(no such line)";
-  double swr = 0, mhz = 0, tol = fmax(getFrequencyStep(), hz * 0.0005);
+  double swr = 0, mhz = 0, tol = fmax(getFrequencyStep(), dip_flat_hz());
   for (int i = 0; i < sim.n_txt; i++)
     if (sscanf(sim.txt[i].s, "%lf at %lf MHz", &swr, &mhz) == 2) { line = sim.txt[i].s; break; }
-  snprintf(b, sizeof b, "%s: BEST SWR on the screen is \"%s\"; the antenna is %.2f at %.3f MHz", band, line, swr_at_dip, hz / 1e6);
+  snprintf(b, sizeof b, "%s: BEST SWR on the screen is \"%s\"; the antenna is %.2f at %.3f MHz, give or take %.3f",
+           band, line, swr_at_dip, hz / 1e6, tol / 1e6);
   expect(b, says("BEST SWR") && fabs(swr - swr_at_dip) < 0.03 && fabs(mhz * 1e6 - hz) <= tol + 500);
-  snprintf(b, sizeof b, "%s: every point of the sweep within 0.005 of what is on PORT 1 (worst %.4f)", band, sweep_error());
-  expect(b, sweep_error() < 0.005);
+  if (but < 0) snprintf(b, sizeof b, "%s: every point of the sweep within 0.005 of what is on PORT 1 (worst %.4f)", band, sweep_error());
+  else snprintf(b, sizeof b, "%s: every other point of the sweep within 0.005 of what is on PORT 1 (worst %.4f)", band, sweep_error_but(but));
+  expect(b, sweep_error_but(but) < 0.005);
 }
+static void check_reading(const char *band, double hz, double swr_at_dip) { check_reading_but(band, hz, swr_at_dip, -1); }
 
 // A chart after one sweep with this on PORT 1: the marker's Z line must be there, fit the screen
-// and be right, however large the figures. Keeps the length of the longest such line. (With the
-// SHORT on, a resistance a shade below zero shows as -0.0: dt_fmt_fixed() keeps the sign.)
-static int chart_z_longest;
-static void chart_with(int dev, const char *what)
+// and be right, however large the figures. Returns the length of that line. (With the SHORT on,
+// a resistance a shade below zero shows as -0.0: dt_fmt_fixed() keeps the sign.)
+static int chart_with(int dev, const char *what)
 {
   char b[200];
   const char *z = "";
   attach(dev); idle(1);
   for (int i = 0; i < sim.n_txt; i++) if (!strncmp(sim.txt[i].s, "Z ", 2)) z = sim.txt[i].s;
-  if ((int)strlen(z) > chart_z_longest) chart_z_longest = (int)strlen(z);
   double complex g = sim_port(M.mk_f), truth = 50 * (1 + g) / (1 - g);
   double size = hypot(M.r, M.x);
   int right = dev == DEV_OPEN ? size > 50000 : dev == DEV_SHORT ? size < 1 :
@@ -802,6 +959,7 @@ static void chart_with(int dev, const char *what)
   snprintf(b, sizeof b, "%s with %s on PORT 1: the marker reads R %.1f, X %.1f ohm in a line of %d characters, on the screen",
            M.title, what, M.r, M.x, (int)strlen(z));
   expect(b, U.view == V_CHART && *z && right && !sim.txt_bad && !dt_gfx_overflow());
+  return (int)strlen(z);
 }
 
 // One calibration by jog, from the list of ranges with the highlight on the range wanted
@@ -863,9 +1021,7 @@ static void t_stub(void)
 
 static void t_first_start(void)
 {
-  printf("1. First switch-on, nothing saved\n");
-  power_on();
-  poll();
+  section("1. First switch-on, nothing saved", SAVED_ERASED);
   expect("the power-on screen says DipStick and LiteVNA 64", port_said("DipStick") && port_said("LiteVNA 64"));
   shot_latch("power_on");
   expect_view(V_MENU, M_CAL);
@@ -884,7 +1040,8 @@ static void t_first_start(void)
 
 static void t_jog(void)
 {
-  printf("2. Getting around with the jog\n");
+  section("2. Getting around with the jog", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
   click_right(); expect_view(V_MENU, M_ADV);
   click_right(); click_right(); expect_view(V_MENU, M_CHECK);       // past the last row: round to the first
   shot("menu_antenna_check");
@@ -920,7 +1077,8 @@ static void t_jog(void)
 
 static void t_touch(void)
 {
-  printf("3. Getting around by touch\n");
+  section("3. Getting around by touch", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
   tap_text("Settings"); expect_view(V_SETTINGS, 0);
   tap_key("DOWN"); expect_view(V_SETTINGS, 1);
   tap_key("UP"); expect_view(V_SETTINGS, 0);
@@ -946,7 +1104,7 @@ static void t_touch(void)
 
   // Left on for more than 2 s. dt_ui.c stops waiting for the finger after 2 s and leaves
   // touch_check() believing it is still down. On this port touch_check() is only called while
-  // the panel is touched (input_poll() in dipstick.c), so it never sees the finger lift, and
+  // the panel is touched (the port's input_poll()), so it never sees the finger lift, and
   // every later touch reads as that same finger: touch is dead until the unit is switched off.
   t0 = sim.us + T_GAP * MS;
   touch_at(T_GAP, x, y, 3000); run();
@@ -966,8 +1124,8 @@ static void t_touch(void)
 
 static void t_calibrate_hf(void)
 {
-  printf("4. Calibrating HF with the jog\n");
-  click_left(); click_left(); expect_view(V_MENU, M_CAL);
+  section("4. Calibrating HF with the jog", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
   hold_right(); expect_view(V_CAL_SETUP, 0);
   expect("four ranges: HF, VHF/UHF, LoRa/33cm and 1 to 3 GHz", M.n_items == 4 && says("HF all bands") && says("VHF / UHF") && says("LoRa / 33cm") && says("1 to 3 GHz"));
   shot("cal_setup");
@@ -1003,11 +1161,6 @@ static void t_calibrate_hf(void)
          p && p->_cal_frequency0 == 1500000 && p->_cal_frequency1 == 31000000 && p->_cal_sweep_points == 201 && (p->_cal_status & CALSTAT_APPLY));
   expect("only that slot and the settings sector were written", sim.flash_hi == SLOT_ADDR(1) && flash_blank(RESULTS_ADDR, LV_FLASH_SECTOR));
   expect("no flash rule was broken", sim.flash_bad == 0);
-}
-
-static void t_check_20m(void)
-{
-  printf("5. Antenna Check on 20m\n");
   antenna(14.2e6, 20, 60);
   hold_right(); expect_view(V_CHECK, -1);             // the main key of the Calibrated screen
   idle(1);
@@ -1015,6 +1168,16 @@ static void t_check_20m(void)
          dt_band < 0 && frequency0 == 1500000 && frequency1 == 31000000 && fabs(U.res.f_dip - 14.2e6) <= getFrequencyStep() && says("CAL OK"));
   shot("check_whole_range");
   hold_left(); expect_view(V_MENU, M_CHECK);
+}
+
+static void t_check_20m(void)
+{
+  section("5. Antenna Check on 20m", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect_view(V_MENU, M_CHECK);
+  expect("with a calibration saved and no band chosen yet, it starts on the menu and sweeps the calibrated range",
+         dt_band < 0 && frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201);
+  idle(1);                                            // left on the menu for one whole sweep (see the FAULT below)
   expect("the menu's Calibrate row now says OK", item(M_CAL, "Calibrate", "OK") && shown("OK") == 1 && !says("START HERE"));
   shot("menu_calibrated");
   hold_right(); expect_view(V_GROUPS, 0);
@@ -1052,7 +1215,9 @@ static void t_check_20m(void)
   idle(1);
   expect("one that fails three times is given up: 203 readings again, and point 100 holds the reading of point 99",
          sim.readings - r0 == 203 && sim.meas_fail == 0 && point_holds(100, 99) && !point_holds(100, 100));
-  check_reading("20m, the same reading failing three times", 14.2e6, 1.20);
+  // Point 100 is then off by one step along the antenna's curve, which near the dip is 0.005 by itself
+  note("point 100, holding its neighbour's reading, is %.4f from what is on PORT 1", point_error(100));
+  check_reading_but("20m, the same reading failing three times", 14.2e6, 1.20, 100);
   sim.noise_off = 0;
   // The first point of a sweep has no reading before it. sweep() in dipstick.c then uses a raw
   // reading of zero, and with a calibration in use that corrects to very nearly a perfect match.
@@ -1087,9 +1252,9 @@ static void t_check_20m(void)
 
 static void t_off_on(void)
 {
-  printf("6. Off and on again\n");
   int words = sim.flash_words;
-  off_on();
+  section("6. Off and on again", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
   expect("the calibration is still there", get_properties(0) != NULL && (cal_status & CALSTAT_APPLY) && cal_frequency0 == 1500000);
   expect("it starts straight in Antenna Check on 20m, the band last opened", U.view == V_CHECK && dt_band == 5 && says("20m") && says("CAL OK"));
   expect("switching on wrote nothing to flash", sim.flash_words == words);
@@ -1101,7 +1266,8 @@ static void t_off_on(void)
 
 static void t_calibrate_vhf(void)
 {
-  printf("7. Calibrating VHF/UHF by touch, with the wrong parts on the way\n");
+  section("7. Calibrating VHF/UHF by touch, with the wrong parts on the way", SAVED_KEPT);
+  expect("it starts in Antenna Check on 20m", U.view == V_CHECK && dt_band == 5);
   tap_key("MENU"); expect_view(V_MENU, M_CHECK);
   tap_text("Calibrate"); expect_view(V_CAL_SETUP, 0);
   expect("with a band in use there is a fifth row, This band only", M.n_items == 5 && says("This band only"));
@@ -1124,9 +1290,10 @@ static void t_calibrate_vhf(void)
   expect_view(V_CAL_DONE, -1);
   expect("saved as VHF/UHF in the second slot", says("SAVED AS VHF/UHF") && get_properties(1) && get_properties(1)->_cal_frequency1 == 475000000);
   shot("cal_done_vhf");
-
-  printf("8. Antenna Check on 2m\n");
   tap_key("ANTENNA CHECK"); expect_view(V_CHECK, -1);
+
+  section("8. Antenna Check on 2m", SAVED_KEPT);
+  expect("it starts in Antenna Check, still on 20m", U.view == V_CHECK && dt_band == 5);
   tap_key("BAND"); expect_view(V_GROUPS, -1);
   tap_text("VHF / UHF"); expect_view(V_BANDS, -1);
   expect("2m is covered, 23cm is not yet", item(1, "2m", "VHF/UHF") && item(5, "23cm", "NO CAL"));
@@ -1141,7 +1308,8 @@ static void t_calibrate_vhf(void)
 
 static void t_calibrate_lora(void)
 {
-  printf("9. A band with no calibration, and an OPEN step done with the LOAD\n");
+  section("9. A band with no calibration, and an OPEN step done with the LOAD", SAVED_KEPT);
+  expect("it starts in Antenna Check on 2m", U.view == V_CHECK && dt_band == 11);
   tap_key("BAND"); tap_text("LoRa / ISM"); expect_view(V_BANDS, -1);
   tap_text("LoRa 915");
   expect("LoRa 915 has no calibration: it goes to Calibrate with LoRa / 33cm picked", U.view == V_CAL_SETUP && U.sel == 2 && dt_band == 18 && says("This band only"));
@@ -1171,7 +1339,8 @@ static void t_calibrate_lora(void)
 
 static void t_check_2g4(void)
 {
-  printf("10. 1 to 3 GHz, and the 2.4 GHz band\n");
+  section("10. 1 to 3 GHz, and the 2.4 GHz band", SAVED_KEPT);
+  expect("it starts in Antenna Check on LoRa 915", U.view == V_CHECK && dt_band == 18);
   hold_left(); expect_view(V_MENU, M_CHECK);
   click_left(); click_left(); click_left(); expect_view(V_MENU, M_CAL);
   hold_right(); expect_view(V_CAL_SETUP, 0);
@@ -1211,7 +1380,10 @@ static void t_check_2g4(void)
 
 static void t_charts_scan_saved(void)
 {
-  printf("11. Charts\n");
+  section("11. Charts", SAVED_KEPT);
+  antenna(2440e6, 12, 75);
+  expect("it starts in Antenna Check on 2.4 GHz", U.view == V_CHECK && dt_band == 26);
+  idle(1);
   tap_key("MENU");
   sim.latch_arm = LATCH_FRAME;
   tap_text("SWR Chart"); expect_view(V_CHART, -1);
@@ -1230,25 +1402,34 @@ static void t_charts_scan_saved(void)
   click_right();
   expect("a click right moves the marker one step up", U.mk == mk + 1 && U.mk_set);
   // The calibration parts, and nothing, on each chart. With the OPEN on, R and X at the marker run
-  // to hundreds of thousands of ohms and more. build_chart() in dt_screens.c once had room for 23
-  // characters in that line and wrote past them.
+  // to tens or hundreds of thousands of ohms.
   static const char *const with_shot[3] = {"chart_rx_open", "chart_swr_short", "chart_smith_nothing"};
+  int open_line = 0;
   for (int c = 0; c < 3; c++) {
-    chart_with(DEV_OPEN, "the OPEN");   if (c == 0) shot(with_shot[c]);
-    chart_with(DEV_SHORT, "the SHORT"); if (c == 1) shot(with_shot[c]);
-    chart_with(DEV_NOTHING, "nothing"); if (c == 2) shot(with_shot[c]);
+    open_line = chart_with(DEV_OPEN, "the OPEN"); if (c == 0) shot(with_shot[c]);
+    chart_with(DEV_SHORT, "the SHORT");           if (c == 1) shot(with_shot[c]);
+    chart_with(DEV_NOTHING, "nothing");           if (c == 2) shot(with_shot[c]);
     tap_key("CHART");
   }
-  expect("with the OPEN on, the line was longer than the 23 characters it once had room for", chart_z_longest > 23);
   expect("three presses of CHART come round to R + jX again", U.view == V_CHART && U.chart == DT_CHART_RX);
+  // build_chart() in dt_screens.c once had room for 23 characters in that line and wrote past them.
+  // How long the OPEN's line is, the noise decides: its figures are 100 ohms divided by what the
+  // noise left of a perfect reflection. So, for a line of a known length, something no kit holds:
+  // a part made to read 300000 + j300000 ohm on this unit with the calibration it has, and no noise.
+  note("with the OPEN on, the line was %.0f characters long: by the noise, it can be 23 or less", open_line);
+  sim.dev_r = sim.dev_x = 300000;
+  sim.noise_off = 1;
+  int line = chart_with(DEV_READS_AS, "a part made to read 300000 + j300000 ohm");
+  sim.noise_off = 0;
+  expect("that line is 24 characters long, one more than there once was room for", line == 24);
   antenna(2440e6, 12, 75);
   hold_left(); expect_view(V_MENU, M_SWR);
 
-  printf("12. Multi-band Scan\n");
+  section("12. Multi-band Scan", SAVED_KEPT);
   antenna(14.2e6, 20, 60);
-  uint64_t t0 = sim.us + T_GAP * MS;
+  tap_key("MENU"); expect_view(V_MENU, M_CHECK);
   tap_text("Multi-band Scan"); expect_view(V_MULTI, -1);
-  note("the HF scan held the unit for %.1f s", (sim.us - t0) / 1e6);
+  note("the HF scan held the unit for %.1f s", (sim.us - sim.seen_from) / 1e6);
   expect("ten HF bands scanned, 20m best at 1.20 near 14.200, 40m HIGH", U.multi_n == 10 && U.multi_state[9] == 1 &&
          fabs(U.multi_swr[5] - 1.20) < 0.03 && says("1.20 \x80 14.") && item(3, "40m", "HIGH"));
   shot("multi_hf");
@@ -1256,7 +1437,10 @@ static void t_charts_scan_saved(void)
   expect("tapping the 20m row opens it in Antenna Check", dt_band == 5);
   idle(1);
 
-  printf("13. Saved results\n");
+  section("13. Saved results", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect("it starts in Antenna Check on 20m, the band opened from the scan", U.view == V_CHECK && dt_band == 5);
+  idle(1);
   tap_key("SAVE"); expect_view(V_SAVED, 0);
   expect("one result saved, in the results sector", dt_saved_count() == 1 && !flash_blank(RESULTS_ADDR, sizeof(dt_saved_t)) && says("#1  20m") && says("1.20 \x80 14."));
   shot("saved_list");
@@ -1279,7 +1463,9 @@ static void t_charts_scan_saved(void)
 
 static void t_tune(void)
 {
-  printf("14. Tune Mode\n");
+  section("14. Tune Mode", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect_view(V_CHECK, -1);
   idle(1);
   tap_key("MENU"); tap_text("Tune Mode"); expect_view(V_TUNE, -1);
   // The bottom of the dip is flat and the noise picks the point: 14.190 or 14.200 MHz
@@ -1321,8 +1507,9 @@ static void t_tune(void)
 
 static void t_settings(void)
 {
-  printf("15. Settings\n");
-  tap_text("Settings"); expect_view(V_SETTINGS, 0);
+  section("15. Settings", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   int words = sim.flash_words;
   hold_right();
   expect("select on Theme: the next theme, NIGHT, saved at once", DT_THEME_IDX == 1 && item(S_THEME, "Theme", "NIGHT") && shown("NIGHT") == 1 && sim.flash_words > words &&
@@ -1426,8 +1613,8 @@ static int touch_miss(void)
 
 static void t_touch_cal(void)
 {
-  printf("16. Touch calibration\n");
-  expect_view(V_SETTINGS, -1);
+  section("16. Touch calibration", SAVED_KEPT);
+  tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   expect("with the touch map the port starts with, taps land within 1 pixel", touch_miss() <= 1);
   for (int i = 0; i < S_COUNT && U.sel != S_TOUCH; i++) click_left();
   expect_view(V_SETTINGS, S_TOUCH);
@@ -1470,7 +1657,8 @@ static void t_touch_cal(void)
 
 static void t_about(void)
 {
-  printf("17. About\n");
+  section("17. About", SAVED_KEPT);
+  tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   tap_text("About"); expect_view(V_ABOUT, -1);
   expect("About shows DT-1.16 and LiteVNA 64 port with the build's name", says("DT-1.16 \x80 LiteVNA 64 port " DT_BUILD) && says("DipStick"));
   // The credits paragraph is the V2_2 port's
@@ -1487,7 +1675,8 @@ static void t_about(void)
 
 static void t_start_faults(void)
 {
-  printf("18. Start-up with something wrong\n");
+  section("18. Start-up with something wrong", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
   sim.init_result = LV_NO_CLOCK;
   off_on();
   expect("no reference clock: it says so and stops", port_said("No reference clock") && port_said("DipStick cannot measure without it.") && !U.active);
@@ -1554,8 +1743,7 @@ static void t_start_faults(void)
 
 static void t_flash(void)
 {
-  printf("19. This band only, and the calibration slots' place in flash\n");
-  off_on();
+  section("19. This band only, and the calibration slots' place in flash", SAVED_KEPT);
   expect("on again after all that: Antenna Check on 20m, calibrated", U.view == V_CHECK && dt_band == 5 && dt_cal_ok());
   tap_key("MENU"); tap_text("Calibrate"); expect_view(V_CAL_SETUP, 0);
   tap_text("This band only"); expect_view(V_CAL_STEP, -1);
@@ -1573,7 +1761,8 @@ static void t_flash(void)
   expect("everything written so far lies in 0x08050000 to 0x0805AFFF", sim.flash_lo == LV_FLASH_BASE && sim.flash_hi == LV_FLASH_BASE + STORE_SIZE &&
          sim.flash_hi == 0x0805B000u && flash_blank(LV_FLASH_BASE + STORE_SIZE, LV_FLASH_END - LV_FLASH_BASE - STORE_SIZE));
 
-  printf("20. Flash that fails, and power lost while saving\n");
+  section("20. Flash that fails, and power lost while saving", SAVED_KEPT);
+  expect("it starts in Antenna Check on 20m, with that band's own calibration", U.view == V_CHECK && dt_band == 5 && dt_band_cal_slot(5) == 4);
   tap_key("MENU"); tap_text("Calibrate"); tap_text("HF all bands");
   attach(DEV_OPEN); tap_key("MEASURE");
   attach(DEV_SHORT); tap_key("MEASURE");
@@ -1600,9 +1789,11 @@ static void t_flash(void)
   expect("the other HF bands are back to NO CAL", item(3, "40m", "NO CAL") && item(5, "20m", NULL) && !item(5, "20m", "NO CAL"));
   shot("bands_hf_after_power_cut");
   expect("no flash rule was broken through any of it", sim.flash_bad == 0);
-
-  printf("21. The console's capture and erase\n");
   tap_key("BACK"); tap_key("BACK"); expect_view(V_CHECK, -1);
+
+  section("21. The console's capture and erase", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect_view(V_CHECK, -1);
   idle(1);
   uint64_t before = golden_hash(sim.fb, sizeof sim.fb);
   sim.capture_px = 0;
@@ -1619,7 +1810,7 @@ static void t_flash(void)
 
 static void t_lost_click(void)
 {
-  printf("22. A click while the screen is being redrawn\n");
+  section("22. A click while the screen is being redrawn", SAVED_ERASED);
   expect_view(V_MENU, M_CAL);
   idle(1);
   click_right(); expect_view(V_MENU, M_ADV);
@@ -1627,6 +1818,46 @@ static void t_lost_click(void)
   sim.click_in_redraw = 1;
   click_right();
   expect("a click that begins and ends inside a redraw is lost: the highlight moved once, not twice", U.view == V_MENU && U.sel == M_SETTINGS && !sim.click_in_redraw);
+}
+
+static void t_touch_faults(void)
+{
+  section("23. A touch that jumps about, and touch calibration after touch has gone dead", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  // touch_check() takes a touch only when two readings 3 ms apart agree to 16 pixels. A panel that
+  // reads Antenna Check and SWR Chart, 100 pixels further down, in turn never gives it two that agree.
+  int x, y;
+  find_text("Antenna Check", 0, &x, &y);
+  sim.touch_jump = 100;
+  tap_for(x, y, 300);
+  sim.touch_jump = 0;
+  expect("a touch of 0.3 s that reads at two places 100 pixels apart in turn is no tap: nothing opens, the highlight stays",
+         U.view == V_MENU && U.sel == M_CAL);
+  tap(x, y);
+  expect("the same place, touched steadily, opens Antenna Check (no band yet, so the band groups)", U.view == V_GROUPS);
+  hold_left(); expect_view(V_MENU, 0);
+
+  // The fault of section 3 once more: a finger left on for 3 s, and touch is dead. Touch calibration
+  // begins by waiting for the panel to read untouched (dt_touch_calibrate() in dt_ui.c) and ends by
+  // taking it as untouched (ui_touch_cal_exec() in dipstick.c). Either one puts touch_check() right,
+  // so touch is back without switching off.
+  find_text("Settings", 0, &x, &y);
+  touch_at(T_GAP, x, y, 3000); run();
+  tap_key("MENU");
+  expect("FAULT, as observed: after a finger left on Settings for 3 s, a tap on MENU does nothing", U.view == V_SETTINGS && U.sel == 0);
+  for (int i = 0; i < S_COUNT && U.sel != S_TOUCH; i++) click_left();
+  expect_view(V_SETTINGS, S_TOUCH);
+  float ax = config.touch_ax;
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD);
+  jog_at(4000, LV_KEY_LEFT, T_CLICK);
+  run();
+  expect("touch calibration, started with the jog and left with a jog click, changes nothing in the touch map",
+         port_said("Touch calibration") && U.view == V_SETTINGS && config.touch_ax == ax);
+  tap_key("MENU");
+  expect("and after it touch works again: a tap on MENU opens the menu", U.view == V_MENU && U.sel == M_SETTINGS);
+  tap_text("Settings");
+  expect("and the next tap acts once: Settings opens, and nothing in it is changed", U.view == V_SETTINGS && U.sel == 0 && DT_THEME_IDX == 0);
+  tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 }
 
 int main(int argc, char **argv)
@@ -1638,7 +1869,12 @@ int main(int argc, char **argv)
   sim_flash_map();
   sim_statics_call(0);
   sim.vbat_mv = 3950;
+  sim.seed = sim.rng_cal = SIM_SEED;
   sim.touch_gain[0] = sim.touch_gain[1] = 1;
+  for (int i = 1; i + 1 < argc; i++) {
+    if (!strcmp(argv[i], "--salt")) sim.salt = atoi(argv[i + 1]);
+    if (!strcmp(argv[i], "--disturb")) sim.disturb = atoi(argv[i + 1]);
+  }
   mkdir("out_lv", 0777);
 
   t_stub();
@@ -1659,17 +1895,36 @@ int main(int argc, char **argv)
   t_start_faults();
   t_flash();
   t_lost_click();
+  t_touch_faults();
 
-  printf("23. Over the whole run\n");
-  printf("       %d of the script's %d presses and taps were lost and had to be made again\n", sim.unseen, sim.gestures);
-  // Some are lost by rights (Tune Mode reads the jog and the panel less than half the time), but few
-  expect("no more than 1 press or tap in 25 had to be made again", sim.unseen * 25 <= sim.gestures);
+  printf("24. Over the whole run\n");
+  handed_on("ends with");
+  printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
+  expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);
+  // A press can only be read as fast as the firmware comes round to reading. On the menu and in
+  // Antenna Check that is after every reading of a sweep, and after the redraw of the whole screen
+  // (0.31 s here) that follows a complete sweep or a press. Anything that keeps the main loop for
+  // longer shows here, under the name of its screen.
+  for (int drew = 0; drew < 2; drew++) {
+    printf("       longest time the jog and the panel went unread, in seconds, %s:", drew ? "with drawing in between" : "with only measuring in between");
+    for (int v = 0; v < SIM_VIEWS; v++)
+      if (sim.unread[drew][v]) printf(" %s %.3f", v < (int)(sizeof view_name / sizeof view_name[0]) ? view_name[v] : "?", sim.unread[drew][v] / 1e6);
+    printf("\n");
+  }
+  expect("on the main menu, with only measuring in between, never for more than 0.05 s: one reading, or the jog's debounce",
+         sim.unread[0][V_MENU] > 0 && sim.unread[0][V_MENU] <= 50 * MS);
+  expect("nor in Antenna Check: one reading, tried up to three times, or the saving of a setting",
+         sim.unread[0][V_CHECK] > 0 && sim.unread[0][V_CHECK] <= 50 * MS);
+  expect("on the main menu, with drawing in between, never for more than 0.4 s: a redraw, a reading and the saving of a setting",
+         sim.unread[1][V_MENU] > 0 && sim.unread[1][V_MENU] <= 400 * MS);
+  expect("nor in Antenna Check", sim.unread[1][V_CHECK] > 0 && sim.unread[1][V_CHECK] <= 400 * MS);
   if (sim.flash_bad) printf("       first: %s\n", sim.flash_bad_s);
   expect("the firmware never broke a flash rule", sim.flash_bad == 0);
   expect("and never wrote outside its own 44 KB at the start of the area", sim.flash_hi <= LV_FLASH_BASE + STORE_SIZE);
   expect("nothing was drawn off the panel", sim.lcd_bad == 0);
 
-  sim.fails += golden_finish(argc, argv);
+  if (sim.salt || sim.disturb) printf("       (--salt or --disturb: no picture was saved or compared)\n");
+  else sim.fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", sim.fails ? "FAILED" : "ALL PASSED", sim.fails);
   return sim.fails != 0;
 }
