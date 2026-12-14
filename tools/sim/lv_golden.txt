@@ -62,3 +62,9 @@ cal_done_band_only a38cd3bbb766302e
 cal_not_saved 9492b67a8d867a38
 bands_hf_after_power_cut 1c3a33d498a0b4e9
 menu_after_erase d02d7c88fa0612d2
+cal_no_reading baf2b948a943585d
+check_no_reading 4c6b8f656bd9a6b6
+tune_no_reading e4435ecb2c66ff3f
+multi_no_reading e3e7fb85839dca6a
+cable_no_reading 2ebd55a9a91abba4
+coax_test_no_reading b5d487beef9503f6

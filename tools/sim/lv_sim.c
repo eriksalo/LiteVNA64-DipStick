@@ -122,6 +122,7 @@ static struct {
   uint64_t touch_since;                   // when the finger now on the panel came down
   int sweep_reads, key_reads;             // readings since the sweep began; times the jog was read since the last of them
   int end_click;                          // a jog click to the right that begins as a sweep of this many readings is complete
+  int (*fail_if)(uint32_t hz);            // readings that fail by their frequency, for as long as this is set
   // how long the firmware leaves the jog and the panel unread
   uint64_t read_us, poll_end_us;          // the last time it read them (0: not since switch-on); when the main loop last ended a turn
   int read_skip, read_drew;               // the stretch now running: has a reason of its own, and is not counted; drew on the screen
@@ -271,6 +272,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   sim.sweep_reads++; sim.key_reads = 0;
   *re = *im = 0;
   if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
+  if (sim.fail_if && sim.fail_if(hz)) return -1;
   double complex raw = sim_raw(hz);
   double sd = sim.noise_off ? 0 : 2e-4 / sqrt(n);
   // A calibration step (the only readings with the averaging forced) takes its noise from a run
@@ -889,6 +891,7 @@ static void section(const char *title, int saved)
   sim.noise_off = sim.meas_fail = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
   sim.touch_jump = sim.touch_reads = sim.touch_bounce = sim.end_click = 0;
   sim.touch_gap_us = 2500;
+  sim.fail_if = NULL;
   if (saved == SAVED_ERASED) {
     sim_flash_writable(1);
     memset(SIM_FLASH, 0xFF, SIM_FLASH_SIZE);
@@ -1249,14 +1252,17 @@ static void t_check_20m(void)
   // Point 100 is then off by one step along the antenna's curve, which near the dip is 0.005 by itself
   note("point 100, holding its neighbour's reading, is %.4f from what is on PORT 1", point_error(100));
   check_reading_but("20m, the same reading failing three times", 14.2e6, 1.20, 100);
-  sim.noise_off = 0;
-  // The first point of a sweep has no reading before it. sweep() in dipstick.c then uses a raw
-  // reading of zero, and with a calibration in use that corrects to very nearly a perfect match.
+  // The first point of a sweep has no reading before it: it takes the first good one that follows.
+  // (Until V0.2 it was left at a raw reading of zero, which a calibration corrects to very nearly
+  // a perfect match: BEST SWR 1.07 at low edge, and SHORTEN.) More of this in section 27.
+  r0 = sim.readings;
   sim.fail_after = sim.readings; sim.meas_fail = 3;
   idle(1);
-  note("the first point failing three times reads as SWR %.2f", U.res.swr);
-  expect("FAULT, as observed: when it is the first point that fails three times, the screen says BEST SWR 1.07 at low edge and to SHORTEN",
-         sim.meas_fail == 0 && U.res.swr < 1.10 && U.res.f_dip == frequency0 && says("1.07 at low edge") && says("dip is outside the sweep"));
+  note("with the first point failing three times, the best SWR of the sweep reads %.2f", U.res.swr);
+  expect("when it is the first point that fails three times, it takes the reading of the second: 203 readings, and no match at the low edge",
+         sim.readings - r0 == 203 && sim.meas_fail == 0 && point_holds(0, 1) && !point_holds(0, 0) && !says("at low edge") && !says("dip is outside"));
+  check_reading_but("20m, the first reading failing three times", 14.2e6, 1.20, 0);
+  sim.noise_off = 0;
   idle(1);
   check_reading("20m, the sweep after that", 14.2e6, 1.20);
   attach(DEV_LOAD); idle(1);
@@ -2163,6 +2169,181 @@ static void t_no_band(void)
   hold_left(); expect_view(V_MENU, M_CHECK);
 }
 
+// Readings that fail by their place in the sweep, for sim.fail_if
+static int fail_always(uint32_t hz) { (void)hz; return 1; }
+static int fail_above_14m5(uint32_t hz) { return hz > 14500000; }
+static int fail_point(uint32_t hz) { return (int)(((uint64_t)(hz - frequency0) * (sweep_points - 1) + (frequency1 - frequency0) / 2) / (frequency1 - frequency0)); }
+static int fail_one_in_eight(uint32_t hz) { return frequency1 > frequency0 && hz >= frequency0 && fail_point(hz) % 8 == 4; }
+static int fail_cal_first_n;
+static int fail_cal_first(uint32_t hz) { return sim.avg && hz == frequency0 && fail_cal_first_n-- > 0; }   // the first point of a calibration step
+
+static void t_no_reading(void)
+{
+  static const char nothing[] = "SWR AT TARGET No reading Could not measure. Switch off and on. BEST SWR - Z AT TARGET - 2:1 WIDTH - BAND EDGES - ";
+  section("27. Readings that fail", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  // A reading fails when the signal source cannot be set to its frequency, when the reference
+  // clock is lost or when no signal comes back at all (lv_measure_s11() in board.c). sweep() in
+  // dipstick.c tries each point three times. A point that still has none takes the nearest good
+  // reading; more than three such points in a row, or more than one in ten, and there is no sweep.
+
+  // A calibration step that gets no reading is not taken
+  hold_right(); hold_right(); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN);
+  sim.fail_if = fail_always;
+  hold_right();
+  expect("a calibration step in which no reading works says No reading and is not done: still step 1, the OPEN not taken",
+         U.view == V_CAL_STEP && U.cal_step == 0 && !U.cal_done && U.cal_warn == DT_CAL_NO_READING && !(cal_status & CALSTAT_OPEN) &&
+         says("No reading") && says("Nothing was measured, so this step is not done. Press MEASURE AGAIN.") && says("no reading"));
+  expect("its keys are BACK and MEASURE AGAIN: there is nothing to IGNORE", says("BACK") && says("MEASURE AGAIN") && !says("IGNORE") && M.keys[2] == NULL);
+  shot("cal_no_reading");
+  hold_right();
+  expect("select measures again, and says the same while the fault lasts", U.view == V_CAL_STEP && U.cal_step == 0 && !U.cal_done && U.cal_warn == DT_CAL_NO_READING);
+  sim.fail_if = NULL;
+  tap_key("MEASURE AGAIN");
+  expect("once readings work, MEASURE AGAIN takes the OPEN: step 2", U.view == V_CAL_STEP && U.cal_step == 1 && U.cal_done == 1 && !U.cal_warn);
+  attach(DEV_SHORT);
+  fail_cal_first_n = 3; sim.fail_if = fail_cal_first;
+  hold_right();
+  sim.fail_if = NULL;
+  expect("a step whose first point fails three times is taken, that point with the reading of the second, not with zero",
+         U.cal_step == 2 && !U.cal_warn && fail_cal_first_n == 0 && cal_data[CAL_SHORT][0][0] == cal_data[CAL_SHORT][1][0] &&
+         cal_data[CAL_SHORT][0][1] == cal_data[CAL_SHORT][1][1] && hypotf(cal_data[CAL_SHORT][0][0], cal_data[CAL_SHORT][0][1]) > 0.3f);
+  attach(DEV_LOAD); hold_right(); expect_view(V_CAL_DONE, -1);
+
+  antenna(14.2e6, 20, 60);
+  hold_right(); tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m", 14.2e6, 1.20);
+  // Without noise for these, so that one point's reading can be told from the next one's
+  sim.noise_off = 1;
+  long r0 = sim.readings;
+  sim.fail_after = sim.readings + 200; sim.meas_fail = 3;
+  idle(1);
+  expect("the last point failing three times takes the reading before it", sim.readings - r0 == 203 && sim.meas_fail == 0 && point_holds(200, 199) && !point_holds(200, 200));
+  check_reading_but("20m, the last reading failing three times", 14.2e6, 1.20, 200);
+  r0 = sim.readings;
+  sim.fail_after = sim.readings + 100; sim.meas_fail = 9;
+  idle(1);
+  expect("three points in a row failing all take the last good reading, of point 99: 207 readings",
+         sim.readings - r0 == 207 && sim.meas_fail == 0 && point_holds(100, 99) && point_holds(101, 99) && point_holds(102, 99) && point_holds(103, 103));
+  expect("and the sweep still counts: BEST SWR 1.20 near 14.2 MHz", U.have && fabs(U.res.swr - 1.20) < 0.03 && fabs((double)U.res.f_dip - 14.2e6) < 20000 && says("BEST SWR 1.2"));
+  r0 = sim.readings;
+  sim.fail_after = sim.readings; sim.meas_fail = 9;
+  idle(1);
+  expect("the first three points failing all take the reading of the fourth",
+         sim.readings - r0 == 207 && sim.meas_fail == 0 && point_holds(0, 3) && point_holds(1, 3) && point_holds(2, 3) && point_holds(3, 3) && !point_holds(0, 0));
+  expect("and that sweep counts too", U.have && fabs(U.res.swr - 1.20) < 0.03 && !says("at low edge"));
+  sim.noise_off = 0;
+
+  // Four in a row: no sweep. Whatever of it was read is not shown as a result
+  r0 = sim.readings;
+  sim.fail_after = sim.readings + 100; sim.meas_fail = 12;
+  idle(1);
+  expect("four points in a row failing end the sweep there, after 112 readings", sim.readings - r0 == 112 && sim.meas_fail == 0);
+  expect("the screen says No reading, with no figure and no curve", says(nothing) && !U.have && M.curve_n == 0 && M.stars == 0);
+  int total = 0;
+  for (int i = 0; i < sweep_points; i++) total += measured[0][i][0] == 1.0f && measured[0][i][1] == 0.0f;
+  expect("and every point the unit holds of that sweep, the 99 that were read too, is set to total reflection: none can be taken for a match", total == sweep_points);
+  shot("check_no_reading");
+  idle(1);
+  check_reading("20m, the sweep after that", 14.2e6, 1.20);
+  sim.fail_if = fail_one_in_eight;
+  idle(1);
+  expect("one point in eight failing, each alone, is more than one in ten: No reading", says(nothing) && !U.have);
+  sim.fail_if = fail_above_14m5;
+  idle(1);
+  expect("a stretch of the band that cannot be read (all above 14.5 MHz): No reading, not a result made of the rest", says(nothing) && !U.have);
+  sim.fail_if = NULL;
+  idle(1);
+  check_reading("20m, once every reading works again", 14.2e6, 1.20);
+
+  // Every reading failing, for as long as it lasts
+  sim.fail_if = fail_always;
+  r0 = sim.readings;
+  idle(5);
+  expect("with every reading failing: No reading, each try at a sweep given up after 4 points of 3 tries", says(nothing) && !U.have && sim.readings - r0 == 5 * 12);
+  click_right();
+  expect("the jog and the screens go on working: a click right still moves the target", U.view == V_CHECK && dt_target_freq > 14175000 && says(nothing));
+  tap_key("MENU"); expect_view(V_MENU, M_CHECK);
+  tap_text("Tune Mode"); expect_view(V_TUNE, -1);
+  idle(2);
+  expect("Tune Mode says No reading too, and gives no impedance", says("SWR No reading") && says("IMPEDANCE - ") && !U.tune_have);
+  shot("tune_no_reading");
+  // A reading that is on the screen does not stay there when the readings after it fail
+  sim.fail_if = NULL;
+  idle(2);
+  expect("once readings work, Tune Mode shows the SWR again, 1.20 near the dip", U.tune_have && fabs(U.tune_swr - 1.20) < 0.03 && !says("No reading"));
+  sim.fail_if = fail_always;
+  idle(3);
+  expect("and when they fail again that SWR does not stay on the screen: No reading, and no impedance", says("SWR No reading") && says("IMPEDANCE - ") && !U.tune_have);
+  tap_key("MENU"); tap_text("SWR Chart"); expect_view(V_CHART, -1);
+  idle(2);
+  expect("and so does the chart, with no curve", says("MARKER No reading") && M.chart_n == 0);
+  sim.fail_if = NULL;
+  idle(2);
+  expect("once readings work the chart has its curve, with the marker on the dip", M.chart_n > 0 && fabs(M.mk_f - 14.2e6) < 50000 && !says("No reading"));
+  sim.fail_if = fail_always;
+  idle(3);
+  expect("and when they fail again the curve does not stay: No reading", says("MARKER No reading") && M.chart_n == 0);
+  tap_key("MENU"); tap_text("Multi-band Scan"); expect_view(V_MULTI, -1);
+  int none = 0;
+  for (int i = 0; i < M.n_items; i++) none += M.items[i].value && !strcmp(M.items[i].value, "no reading") && M.items[i].value_warn && !M.items[i].stars;
+  expect("Multi-band Scan lists all ten HF bands as no reading, none as HIGH or with an SWR", M.n_items == 10 && none == 10 && !says("HIGH"));
+  shot("multi_no_reading");
+  sim.fail_if = NULL;
+  tap_key("SCAN");
+  expect("once readings work, SCAN gives 20m as 1.20 near 14.200 again", U.multi_state[5] == 1 && fabs(U.multi_swr[5] - 1.20) < 0.03 && says("1.20 \x80 14."));
+  tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m opened from the scan", 14.2e6, 1.20);
+
+  // Cable Check and Coax Test make their own sweeps. One that gives nothing is no open end at no distance
+  attach(DEV_OPEN);
+  tap_key("MENU"); tap_text("Cable Check"); expect_view(V_CABLE, -1);
+  sim.fail_if = fail_always;
+  tap_key("MEASURE");
+  expect("Cable Check with every reading failing gives no length and no loss, and says No reading",
+         U.view == V_CABLE && !U.cab_busy && !U.cab.flags && U.cab_loss_hf < 0 && says("LENGTH - ") && !says("OPEN END") &&
+         says("No reading: nothing was measured. Switch off and on, then press MEASURE again."));
+  shot("cable_no_reading");
+  sim.fail_if = NULL;
+  tap_key("MEASURE");
+  expect("once readings work, MEASURE gives the bare OPEN its length, and the note is gone", (U.cab.flags & DT_CABLE_VALID) && says("OPEN END") && !says("No reading"));
+  tap_key("MENU"); tap_text("Advanced"); tap_text("Coax Test"); expect_view(V_COAXT, -1);
+  hold_right();
+  expect("Coax Test: step 1 of 2, the far end open", U.cx_step == 1 && says("STEP 1 OF 2"));
+  sim.fail_if = fail_always;
+  hold_right();
+  expect("with every reading failing the open end is not taken: still step 1, and it says No reading",
+         U.cx_step == 1 && !U.cx_busy && says("STEP 1 OF 2") && says("No reading: nothing was measured. Switch off and on, then press MEASURE again."));
+  shot("coax_test_no_reading");
+  sim.fail_if = NULL;
+  hold_right();
+  expect("once readings work, MEASURE takes the open end: step 2 of 2", U.cx_step == 2 && says("STEP 2 OF 2") && !says("No reading"));
+  sim.fail_if = fail_always;
+  hold_right();
+  expect("the short's step with every reading failing says No reading too, not that the short is missing", U.cx_step == 2 && says("No reading: nothing was measured.") && !says("doesn't read as a short"));
+  sim.fail_if = NULL;
+
+  // No reading is said of the band whose sweep failed, and not of the band after it
+  antenna(14.2e6, 20, 60);
+  for (int i = 0; i < 6 && U.view != V_MENU; i++) hold_left();
+  expect_view(V_MENU, -1);
+  tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  sim.fail_if = fail_always;
+  idle(2);
+  expect("back in Antenna Check on 20m with every reading failing: No reading", dt_band == 5 && says(nothing));
+  sim.fail_if = NULL;
+  tap_key(DT_KEY_UP);
+  expect("one band up, on 17m, the first frame says Sweeping..., not No reading: it was 20m's sweep that failed", dt_band == 6 && says("17m") && says("Sweeping...") && !says("No reading"));
+  click_right();
+  expect("and it still does when a click cuts 17m's first sweep short and the screen is drawn again", dt_band == 6 && says("Sweeping...") && !says("No reading"));
+  tap_key(DT_KEY_DOWN);
+  idle(1);
+  check_reading("20m, with readings working again", 14.2e6, 1.20);
+}
+
 int main(int argc, char **argv)
 {
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2202,8 +2383,9 @@ int main(int argc, char **argv)
   t_finger_rests();
   t_belongs();
   t_no_band();
+  t_no_reading();
 
-  printf("27. Over the whole run\n");
+  printf("28. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);

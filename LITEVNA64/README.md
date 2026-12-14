@@ -155,6 +155,11 @@ is outside that area and DipStick never writes there.
   goes to the bootloader by itself. Send a firmware file.
 - **A message instead of the menu** ("No reference clock"): the USB console
   still answers; `bootloader` gets you back.
+- **"No reading" where a result should be:** readings failed, four points in
+  a row or more than one point in ten of a sweep, and DipStick shows no
+  result rather than one made of the rest. A calibration step that gets no
+  reading is not taken. Switch off and on. A single point that fails takes
+  its neighbour's reading and the sweep counts.
 
 ## USB console
 
@@ -240,6 +245,8 @@ unit, so at the first flash of a V0.2 file check these too:
 10. Pick a band: Antenna Check says "Sweeping..." until that band's first
     sweep is in, then shows its result. The same after changing Settings >
     Reference, and after Cable Check. Note how long the wait is.
+11. "No reading" should not appear in ordinary use, on any band. If it
+    does, note the band and what was on PORT 1.
 
 ## Licence and credits
 

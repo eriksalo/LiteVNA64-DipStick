@@ -483,8 +483,9 @@ static void dt_build_model(void) {
   M.help = dt_help_text(U.view) != NULL;
 #ifdef DT_LITEVNA
   // A result is shown only while it comes from a whole sweep of the band, the calibration and the
-  // reference in use now (LITEVNA64/dipstick.c keeps track). Until then: Sweeping...
+  // reference in use now (LITEVNA64/dipstick.c keeps track). Until then: Sweeping..., or No reading
   if (!lv_sweep_current()) { U.have = false; U.tune_have = 0; }
+  M.no_reading = lv_sweep_failed();
 #endif
   switch (U.view) {
   case V_HELP:
@@ -591,6 +592,9 @@ static void dt_build_model(void) {
         }
         case 2: M.items[i].value = "NO CAL"; M.items[i].value_warn = 1; break;
         case 3: M.items[i].value = "scanning..."; break;
+#ifdef DT_LITEVNA
+        case 4: M.items[i].value = "no reading"; M.items[i].value_warn = 1; break;
+#endif
         default: M.items[i].value = "-"; break;
       }
     }
@@ -637,6 +641,9 @@ static void dt_build_model(void) {
     M.cal_step = U.cal_step; M.cal_done_mask = U.cal_done; M.cal_warn = U.cal_warn; M.cal_busy = U.cal_busy;
     M.key_wide_last = 1;
     if (U.cal_busy)      dt_set_keys("BACK", "MEASURING", NULL, NULL);
+#ifdef DT_LITEVNA
+    else if (U.cal_warn == DT_CAL_NO_READING) dt_set_keys("BACK", "MEASURE AGAIN", NULL, NULL);
+#endif
     else if (U.cal_warn == 4) dt_set_keys("BACK", "IGNORE", "REDO OPEN", NULL);
     else if (U.cal_warn) dt_set_keys("BACK", "IGNORE", "MEASURE AGAIN", NULL);
     else                 dt_set_keys("BACK", "MEASURE", NULL, NULL);
@@ -829,6 +836,9 @@ static void dt_build_model(void) {
       "The far end doesn't read as a short. Check the short and press MEASURE again.",
       "The far end reads as a short. Open it (if it is open, the cable has a fault) and press MEASURE again."};
     M.cx_msg = U.cx_err < 6 ? msgs[U.cx_err] : NULL;
+#ifdef DT_LITEVNA
+    if (U.cx_err == DT_CX_NO_READING) M.cx_msg = "No reading: nothing was measured. Switch off and on, then press MEASURE again.";
+#endif
     M.cx_z0 = U.cx_z0; M.cx_delay = U.cx.delay / 2;
     float lm = dt_cx_len_m();
     M.cx_vf = lm > 0 && U.cx.delay > 0 ? 2.0f * lm / (DT_C_MPS * U.cx.delay) : 0;
@@ -1139,6 +1149,9 @@ static void dt_cal_measure(void) {
   last_button = 0;
   cal_collect(dt_cal_type[U.cal_step]);
   U.cal_busy = 0;
+#ifdef DT_LITEVNA
+  if (lv_cal_no_reading) { U.cal_warn = DT_CAL_NO_READING; U.dirty = true; return; }   // nothing was read: the step is not done
+#endif
   U.cal_warn = dt_cal_check(U.cal_step);
   if (!U.cal_warn) dt_cal_advance();
   U.dirty = true;
@@ -1182,6 +1195,9 @@ static void dt_cable_measure(void) {
   if (sa >= 0) {
     load_properties(sa);
     dt_sweep_now(cal_frequency0, cal_frequency1, SWEEP_POINTS_MAX);
+#ifdef DT_LITEVNA
+    if (lv_sweep_failed()) U.cab_nocal = DT_CAB_NO_READING;
+#endif
     dt_cable_analyze(&a, 3600000, 28000000);
     if (!(a.flags & DT_CABLE_LOADED)) { U.cab_loss_hf = a.loss_hi; dt_cable_losses(); }
   }
@@ -1189,12 +1205,18 @@ static void dt_cable_measure(void) {
   if (sb >= 0) {
     load_properties(sb);
     dt_sweep_now(cal_frequency0, cal_frequency1, SWEEP_POINTS_MAX);
+#ifdef DT_LITEVNA
+    if (lv_sweep_failed()) U.cab_nocal = DT_CAB_NO_READING;
+#endif
     dt_cable_analyze(&b, 50000000, 146000000);
     if (!(b.flags & DT_CABLE_LOADED)) { U.cab_loss_vhf = b.loss_hi; dt_cable_losses(); }
   }
   if (sc >= 0) {                                  // LoRa: loss only (too fine to follow long cables)
     load_properties(sc);
     dt_sweep_now(cal_frequency0, cal_frequency1, SWEEP_POINTS_MAX);
+#ifdef DT_LITEVNA
+    if (lv_sweep_failed()) U.cab_nocal = DT_CAB_NO_READING;
+#endif
     dt_cable_analyze(&c, 868000000, 915000000);
     if (!(c.flags & DT_CABLE_LOADED)) dt_cable_losses();
   }
@@ -1203,6 +1225,12 @@ static void dt_cable_measure(void) {
   bool a_ok = (a.flags & DT_CABLE_VALID) && !(a.flags & DT_CABLE_ALIAS);
   bool b_ok = (b.flags & DT_CABLE_VALID) && !(b.flags & DT_CABLE_ALIAS);
   U.cab = b_ok && (!a_ok || len_a < 15.0f) ? b : a_ok ? a : (a.flags ? a : b.flags ? b : c);
+#ifdef DT_LITEVNA
+  if (U.cab_nocal == DT_CAB_NO_READING) {         // a sweep gave nothing: no length and no loss are made of it
+    U.cab.flags = 0; U.cab_loss_hf = U.cab_loss_vhf = U.cab_loss_band = -1; U.cab_band = -1;
+    for (int i = 0; i < DT_LOSS_TBL; i++) U.cab_tbl[i] = -1;
+  }
+#endif
   U.cab_busy = 0;
   last_button = 0;
   if (dt_band >= 0) dt_select_band(dt_band);
@@ -1330,6 +1358,9 @@ static void dt_multi_scan(void) {
     dt_render();
     if (slot != loaded) { load_properties(slot); loaded = slot; }
     dt_sweep_now(dt_band_lo(b), dt_band_hi(b), 51);
+#ifdef DT_LITEVNA
+    if (lv_sweep_failed()) { U.multi_state[i] = 4; continue; }
+#endif
     int imin = 0;
     float smin = INFINITY;
     for (int k = 0; k < sweep_points; k++) {
@@ -1393,6 +1424,9 @@ static void dt_cx_open(void) {
   else if (U.cx.flags & DT_CABLE_ALIAS) U.cx_err = DT_CX_LONG;
   else if (U.cx.flags & DT_CABLE_SHORT) U.cx_err = DT_CX_SHORTED;
   else U.cx_step = 2;
+#ifdef DT_LITEVNA
+  if (dt_coax_slot >= 0 && lv_sweep_failed()) { U.cx_err = DT_CX_NO_READING; U.cx_step = 1; }   // nothing was read: there is no open end to keep
+#endif
   dt_cx_restore();
 }
 static void dt_cx_short(void) {
@@ -1402,6 +1436,9 @@ static void dt_cx_short(void) {
   float z = dt_coaxtest_z0(&c);
   if (z < 0) U.cx_err = DT_CX_NOSHORT;
   else { U.cx_z0 = z; U.cx_step = 3; }
+#ifdef DT_LITEVNA
+  if (dt_coax_slot >= 0 && lv_sweep_failed()) { U.cx_err = DT_CX_NO_READING; U.cx_step = 2; }
+#endif
   dt_cx_restore();
 }
 // A measured VF that Cable Check can keep (0.30 to 0.99)
@@ -1886,6 +1923,9 @@ static void dt_key(int k) {
   case V_CAL_STEP:
     if (U.cal_busy) break;
     if (k == 0) dt_back();
+#ifdef DT_LITEVNA
+    else if (U.cal_warn == DT_CAL_NO_READING) dt_cal_measure();   // no IGNORE: there is no reading to go on with
+#endif
     else if (U.cal_warn && k == 1) dt_cal_advance();
     else if (U.cal_warn == 4) dt_cal_redo_open();
     else dt_cal_measure();

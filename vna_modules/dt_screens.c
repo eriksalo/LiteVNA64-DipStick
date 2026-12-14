@@ -68,6 +68,13 @@ char *dt_fmt_fixed(char *p, float v, int decimals) {
 
 static char *cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
+// What a screen says while it has no result to show
+#ifdef DT_LITEVNA
+#define WAITING(m, s) ((m)->no_reading ? "No reading" : (s))
+#else
+#define WAITING(m, s) s
+#endif
+
 char *dt_fmt_freq(char *p, uint32_t hz) {
   if (hz >= 1000000) { p = dt_fmt_fixed(p, hz / 1e6f, hz >= 100000000 ? 2 : 3); return cat(p, " MHz"); }
   if (hz >= 1000)    { p = dt_fmt_fixed(p, hz / 1e3f, hz >= 100000 ? 0 : 1);    return cat(p, " kHz"); }
@@ -374,7 +381,10 @@ static void build_check(const dt_model_t *m) {
   highlight(y, h, T->accent);
   dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, "SWR AT TARGET");
   if (!(m->flags & DTM_VALID)) {
-    dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, "Sweeping...");
+    dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, WAITING(m, "Sweeping..."));
+#ifdef DT_LITEVNA
+    if (m->no_reading) dt_text(18, y + 72, &dt_font_body, T->para, DT_LEFT, "Could not measure. Switch off and on.");
+#endif
   } else if (m->flags & DTM_OPEN) {
     dt_text(18, y + 26, &dt_font_title, T->warn, DT_LEFT, "No load");
     dt_text(18, y + 64, &dt_font_body, T->para, DT_LEFT, "Check coax and connector");
@@ -522,7 +532,7 @@ static void build_tune(const dt_model_t *m) {
   // Hero: SWR, verdict, best seen
   highlight(y, h, T->accent);
   dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, "SWR");
-  if (!(m->flags & DTM_VALID)) dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, "Measuring...");
+  if (!(m->flags & DTM_VALID)) dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, WAITING(m, "Measuring..."));
   else if (m->flags & DTM_OPEN) {
     dt_text(18, y + 26, &dt_font_title, T->warn, DT_LEFT, "No load");
     dt_text(18, y + 64, &dt_font_body, T->para, DT_LEFT, "Check coax and connector");
@@ -664,6 +674,10 @@ static void build_cal_step(const dt_model_t *m) {
     dt_text(40, y + (rh - dt_font_big.height) / 2, &dt_font_big, cur ? T->accent_text : done ? T->muted : T->text, DT_LEFT, cal_part[i]);
     if (cur && m->cal_busy)
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->accent_text, DT_RIGHT, "measuring...");
+#ifdef DT_LITEVNA
+    else if (cur && m->cal_warn == DT_CAL_NO_READING)
+      dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, "no reading");
+#endif
     else if (cur && m->cal_warn)
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->warn, DT_RIGHT, "check part");
     else if (cur) {
@@ -685,6 +699,12 @@ static void build_cal_step(const dt_model_t *m) {
     dt_rect(35, y + 31, 2, 2, T->bg);
     const char *msg = NULL;
     int warn = m->cal_warn;
+#ifdef DT_LITEVNA
+    if (warn == DT_CAL_NO_READING) {
+      dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, "No reading");
+      msg = "Nothing was measured, so this step is not done. Press MEASURE AGAIN.";
+    } else
+#endif
     if (warn == 4) {
       bool alike = m->cal_step == 2;                 // found at the LOAD step: which of the two was wrong is not known
       dt_text(60, y + 12, &dt_font_big, T->warn, DT_LEFT, alike ? "OPEN and LOAD match" : "OPEN read like a LOAD");
@@ -1000,7 +1020,7 @@ static void build_chart(const dt_model_t *m) {
       dt_text(DT_W - 14, y + 62, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b2));
     }
   } else
-    dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
+    dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, WAITING(m, "Sweeping..."));
   switch (m->chart) {
     case DT_CHART_SMITH: build_smith(m); break;
     case DT_CHART_RX:    build_rx_chart(m); break;
@@ -1168,6 +1188,9 @@ static void build_cable(const dt_model_t *m) {
   }
   y += 12;
   const char *msg =
+#ifdef DT_LITEVNA
+      m->cab_nocal == DT_CAB_NO_READING ? "No reading: nothing was measured. Switch off and on, then press MEASURE again." :
+#endif
       m->cab_nocal ? "Needs a calibration first: Calibrate > HF all bands (and VHF/UHF for short cables and 146 MHz loss)." :
       (m->cab_flags & 0x04) ? "Most of the signal is soaked up at the far end: an antenna or load is still connected. Disconnect it and measure again." :
       alias ? "Longer than this sweep can follow. Try again: very long runs may need to be checked in sections." :

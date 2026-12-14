@@ -128,6 +128,9 @@ typedef struct {
   dt_item_t items[DT_LIST_MAX];
   uint8_t n_items, sel, numbered;
   const char *note;            // description under the list
+#ifdef DT_LITEVNA
+  uint8_t no_reading;          // the last sweep gave no reading: said where the screens otherwise say Sweeping...
+#endif
 #ifdef DT_FV2
   const char *owner;           // main menu: call sign line above the keys, or NULL (not on the H4: its RAM is nearly full)
 #endif
@@ -136,6 +139,7 @@ typedef struct {
   uint8_t cal_done_mask;       // bit per finished step
   uint8_t cal_save_bad;        // the calibration did not read back from flash
   uint8_t cal_warn;            // 0 none, else what the part reads like: 1 open, 2 short, 3 load; 4 the OPEN step was a load
+                               // (LiteVNA 64 also: DT_CAL_NO_READING)
   uint8_t cal_busy;            // measuring now
   const char *cal_name;        // e.g. "HF ALL"
   uint32_t cal_lo, cal_hi;
@@ -146,6 +150,12 @@ typedef struct {
   // about
   const char *version;
 } dt_model_t;
+
+#ifdef DT_LITEVNA
+#define DT_CAL_NO_READING 5    // cal_warn: the step got no reading at all and was not taken
+#define DT_CAB_NO_READING 2    // cab_nocal: a sweep of Cable Check gave nothing
+#define DT_CX_NO_READING  6    // Coax Test's error, after the five in dt_ui.c: the same for one of its sweeps
+#endif
 
 // Build the display list for the model's screen (call dt_gfx_render after)
 void dt_screen_build(const dt_model_t *m);

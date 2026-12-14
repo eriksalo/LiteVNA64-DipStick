@@ -288,21 +288,46 @@ static void cal_interpolate(freq_t f, float c[3][2]) {
 // (Those end with `whole` at 0, and every change to a calibration's data passes through one: so
 // the data needs no mark of its own.) lv_sweep_current() says so, and dt_ui.c asks it each time
 // it draws. Until then the screens say Sweeping...
-static struct swept { freq_t f0, f1; uint16_t points, status; uint8_t z75, whole; } swept;
+static struct swept { freq_t f0, f1; uint16_t points, status; uint8_t z75, whole, failed; } swept;
 static bool swept_same(void) {
   return swept.f0 == frequency0 && swept.f1 == frequency1 && swept.points == sweep_points && swept.status == cal_status &&
          swept.z75 == (DT_CFG_FLAGS_RAW & DT_FLAG_Z75);
 }
 static bool lv_sweep_current(void) { return swept.whole && swept_same(); }
+static bool lv_sweep_failed(void) { return swept.failed && swept_same(); }   // the last one got no reading
 
-// One sweep into measured[0]. Returns false if the jog or a touch cut it short.
-static bool sweep(bool break_on_operation) {
+#define SWEEP_CUT      0                    // the jog or a touch cut it short
+#define SWEEP_WHOLE    1
+#define SWEEP_FAILED (-1)                   // no reading: see below
+#define SWEEP_GAP_MAX  3                    // points in a row that may take their neighbour's reading
+
+// Point i of the sweep from a raw reading
+static void sweep_store(int i, const float raw[2], bool apply, bool same_grid) {
+  float d[2] = {raw[0], raw[1]};
+  if (apply) {
+    float c[3][2];
+    if (same_grid) memcpy(c, (float[3][2]){{cal_data[0][i][0], cal_data[0][i][1]}, {cal_data[1][i][0], cal_data[1][i][1]},
+                                           {cal_data[2][i][0], cal_data[2][i][1]}}, sizeof c);
+    else cal_interpolate(getFrequency(i), c);
+    apply_error_term(d, c);
+  }
+  measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+}
+
+// One sweep into measured[0]: SWEEP_WHOLE, or SWEEP_CUT if the jog or a touch cut it short.
+// A point that gives no reading in three tries takes the nearest good one: the one before it, or
+// the first that follows at the start of a sweep. It is never left at zero, which a calibration
+// would turn into a near-perfect match. More than SWEEP_GAP_MAX such points in a row, or more than
+// one in ten, and the sweep is given up as SWEEP_FAILED, with every point set to total reflection
+// so that nothing can read a match out of it.
+static int sweep(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
   bool same_grid = cal_frequency0 == frequency0 && cal_frequency1 == frequency1 && cal_sweep_points == n;
   float last[2] = {0, 0};                              // the last good raw reading
-  if (!swept_same())                                   // measured[0] is about to hold another sweep: not whole yet
-    swept = (struct swept){frequency0, frequency1, (uint16_t)n, cal_status, DT_CFG_FLAGS_RAW & DT_FLAG_Z75, 0};
+  int good = 0, gap = 0, missing = 0;                  // good readings; failed points since the last of them, and in all
+  if (!swept_same())                                   // measured[0] is about to hold another sweep: not whole yet, and not failed
+    swept = (struct swept){frequency0, frequency1, (uint16_t)n, cal_status, DT_CFG_FLAGS_RAW & DT_FLAG_Z75, 0, 0};
   lv_sweep_begin();
   for (int i = 0; i < n; i++) {
     // A computer setting up the USB link must be answered within milliseconds, and a reading
@@ -312,23 +337,28 @@ static bool sweep(bool break_on_operation) {
     float d[2];
     int ok = lv_measure_s11(f, &d[0], &d[1]);
     for (int retry = 0; ok < 0 && retry < 2; retry++) ok = lv_measure_s11(f, &d[0], &d[1]);
-    if (ok < 0) { d[0] = last[0]; d[1] = last[1]; }    // no reading: the point before it, never a made-up perfect match
-    else { last[0] = d[0]; last[1] = d[1]; }
-    if (apply) {
-      float c[3][2];
-      if (same_grid) memcpy(c, (float[3][2]){{cal_data[0][i][0], cal_data[0][i][1]}, {cal_data[1][i][0], cal_data[1][i][1]},
-                                             {cal_data[2][i][0], cal_data[2][i][1]}}, sizeof c);
-      else cal_interpolate(f, c);
-      apply_error_term(d, c);
+    if (ok >= 0) {
+      if (!good) for (int j = 0; j < i; j++) sweep_store(j, d, apply, same_grid);   // the points that failed before the first reading
+      last[0] = d[0]; last[1] = d[1];
+      good++; gap = 0;
+      sweep_store(i, d, apply, same_grid);
+    } else {
+      gap++; missing++;
+      if (gap > SWEEP_GAP_MAX || missing * 10 > n) {
+        for (int j = 0; j < n; j++) { measured[0][j][0] = 1; measured[0][j][1] = 0; }
+        swept.whole = 0; swept.failed = 1;
+        return SWEEP_FAILED;
+      }
+      if (good) sweep_store(i, last, apply, same_grid);
     }
-    measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
     if (break_on_operation) {
       input_poll();
-      if (operation_requested) return false;
+      if (operation_requested) return SWEEP_CUT;
     }
   }
+  swept.failed = 0;
   swept.whole = break_on_operation;                    // a sweep made for one screen's own use is not the result of the band
-  return true;
+  return SWEEP_WHOLE;
 }
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
   set_sweep_points(points);
@@ -368,6 +398,7 @@ static void eterm_calc_er(int sign) {
   cal_status &= ~CALSTAT_SHORT;
   cal_status |= CALSTAT_ER;
 }
+static bool lv_cal_no_reading;              // the last calibration step got no reading and was not taken (dt_ui.c asks)
 static void cal_collect(int type) {
   static const struct { uint16_t set, clr; } how[] = {
     [CAL_LOAD]  = {CALSTAT_LOAD,  (uint16_t)~(CALSTAT_APPLY)},
@@ -380,10 +411,11 @@ static void cal_collect(int type) {
     cal_frequency0 = frequency0; cal_frequency1 = frequency1; cal_sweep_points = sweep_points;
   }
   cal_status &= how[type].clr;
-  cal_status |= how[type].set;
   lv_set_averaging(2);                                 // two readings a point while calibrating
-  sweep(false);                                        // APPLY is off: raw readings
+  lv_cal_no_reading = sweep(false) == SWEEP_FAILED;    // APPLY is off: raw readings
   lv_set_averaging(0);
+  if (lv_cal_no_reading) return;
+  cal_status |= how[type].set;
   memcpy(cal_data[type], measured[0], sizeof measured[0]);
 }
 static void cal_done(void) {
@@ -672,11 +704,13 @@ void dipstick_poll(void) {
     return;
   }
   if (lv_usb_busy()) return;
-  bool completed = sweep(true);
+  bool had_failed = lv_sweep_failed();
+  int swept_how = sweep(true);
   input_poll();
   dt_ui_input();
   operation_requested = OP_NONE;
-  if (completed && lv_sweep_current()) redraw_request |= REDRAW_PLOT;   // not if that press changed the band
+  if (swept_how == SWEEP_WHOLE && lv_sweep_current()) redraw_request |= REDRAW_PLOT;   // not if that press changed the band
+  if (swept_how == SWEEP_FAILED && !had_failed) dt_ui_redraw();                        // once: the screen says No reading
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
 }
