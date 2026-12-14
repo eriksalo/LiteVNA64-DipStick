@@ -66,6 +66,16 @@ jobs:
           ./dt_sim_fv2 | tee sim_fv2.log
           grep -q "ALL PASSED" sim_fv2.log
 
+      - name: Run the simulator tests for the LiteVNA 64 port (the port's own code on a stand-in board)
+        working-directory: tools/sim
+        timeout-minutes: 10
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: bash check_lv.sh
+
+      - name: Check the LiteVNA 64 flasher's file identity and refusals (no unit, no serial port)
+        run: python3 tools/check_lv_flash.py
+
       - name: Run the DipStick Lite simulator tests
         working-directory: tools/sim
         env:
@@ -107,4 +117,5 @@ jobs:
             build/H.bin
             tools/sim/out/
             tools/sim/out_lite/
+            tools/sim/out_lv/
           retention-days: 14
