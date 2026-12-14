@@ -254,6 +254,7 @@ unit, so at the first flash of a V0.2 file check these too:
     does, note the band and what was on PORT 1.
 12. Settings > Firmware update opens a page of text; BACK returns, and the
     unit does not restart.
+13. With Settings > Screen turned, the power-on screen is turned too.
 
 ## Licence and credits
 

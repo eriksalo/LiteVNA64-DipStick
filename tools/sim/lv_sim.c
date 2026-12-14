@@ -1594,12 +1594,12 @@ static void t_settings(void)
   for (int i = 0; i < 4; i++) tap_key("CHANGE");
   expect("four more and it is back on the first, DT", DT_THEME_IDX == 0 && item(S_THEME, "Theme", "DT") && shown("DT") == 2);   // and the logo
 
-  // Screen. The value is worded for the V2_2 port, where the other way up is the normal one:
-  // on this unit the picture as first switched on is called "Flipped"
-  expect("the picture as first switched on is listed as Flipped", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !sim.rot_alt && item(S_SCREEN, "Screen", "Flipped"));
+  // Screen. (Until V0.2 the two values were the V2_2 port's, where the other way up is the normal one.)
+  expect("the picture as first switched on is listed as Normal", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && !sim.rot_alt && item(S_SCREEN, "Screen", "Normal"));
+  expect("Touch calibration is listed with what it asks for: 3 crosses", item(S_TOUCH, "Touch calibration", "3 crosses") && !says("landscape"));
   tap_text("Screen");
-  expect("Screen turns the picture half a turn and saves that; the row now says Normal",
-         sim.rot_alt == 1 && item(S_SCREEN, "Screen", "Normal") && (((const config_t *)CONFIG_ADDR)->_reserved[1] & DT_FLAG_ROT_ALT));
+  expect("Screen turns the picture half a turn and saves that; the row now says Flipped",
+         sim.rot_alt == 1 && item(S_SCREEN, "Screen", "Flipped") && (((const config_t *)CONFIG_ADDR)->_reserved[1] & DT_FLAG_ROT_ALT));
   shot("settings_turned");
   expect_view(V_SETTINGS, S_SCREEN);
   click_right();
@@ -1614,10 +1614,10 @@ static void t_settings(void)
   tap_key("BACK"); expect_view(V_SETTINGS, S_ABOUT);
   off_on();
   expect("after off and on the picture is turned as it was left", sim.rot_alt == 1 && U.view == V_CHECK);
-  // The setting is read after the power-on screen is drawn, so to someone who keeps the unit
-  // the other way up that screen is upside down for as long as it shows
+  // The setting is read before the power-on screen is drawn. (Until V0.2 it was read after: to
+  // someone who keeps the unit the other way up, that screen was upside down for as long as it showed.)
   note("the power-on screen stood for %.2f s before the first frame began to cover it", (sim.latch_us - sim.lvt_us) / 1e6);
-  expect("but the power-on screen was drawn before the setting was read: not turned", sim.lvt_rot == 0);
+  expect("and so was the power-on screen", port_said("DipStick") && sim.lvt_rot == 1);
   tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   tap_text("Screen");
   expect("turned back to how it started", sim.rot_alt == 0 && !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT));
@@ -1751,17 +1751,34 @@ static void t_touch_cal(void)
   expect("and still within 2 pixels with the picture turned back", sim.rot_alt == 0 && touch_miss() <= 2);
 }
 
+// How many pixels of exactly this colour the picture has in rows y0 to y1 - 1
+static int pixels_of(dt_color_t c, int y0, int y1)
+{
+  int n = 0;
+  for (int y = y0; y < y1; y++) for (int x = 0; x < LV_W; x++) n += sim.fb[y][x] == c;
+  return n;
+}
+
 static void t_about(void)
 {
   section("17. About", SAVED_KEPT);
   tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   tap_text("About"); expect_view(V_ABOUT, -1);
   expect("About shows DT-1.16 and LiteVNA 64 port with the build's name", says("DT-1.16 \x80 LiteVNA 64 port " DT_BUILD) && says("DipStick"));
-  // The credits paragraph is the V2_2 port's
-  expect("its credits still say the port runs on the NanoVNA V2 firmware", says("This port runs on the NanoVNA V2 firmware (nanovna-v2)"));
+  // (Until V0.2 the credits were the V2_2 port's: "runs on the NanoVNA V2 firmware (nanovna-v2)")
+  expect("its credits name what this port runs on, AetherVNA's hardware layer, and DipStick's own roots and licence",
+         says("Free and open source (GPL). This port runs on AetherVNA's hardware layer (the AetherSDR project); "
+              "DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.") && !says("nanovna-v2"));
+  expect("and the fonts and the presets", says("Text: Atkinson Hyperlegible, Braille Institute (SIL OFL). Presets: ideas from NanoAnalyzer by pcpackrat."));
   shot("about");
+  // The credits are the only thing drawn in their colour between the rule and the line "Text: ..."
+  int text_y = 0;
+  for (int i = 0; i < sim.n_txt; i++) if (!strncmp(sim.txt[i].s, "Text: Atkinson", 14)) text_y = sim.txt[i].y;
+  dt_color_t credits = dt_themes[DT_THEME_IDX].para;
+  expect("(the credits are on the picture, above the line that begins Text:)", text_y > 124 && pixels_of(credits, 124, text_y) > 500);
   for (int i = 0; i < 5; i++) tap(160, 300);
   expect("five taps on the page bring up DUDE APPROVED", says("DUDE APPROVED"));
+  expect("and the stamp covers the credits whole: nothing of them shows under it", pixels_of(credits, 124, text_y) == 0);
   shot("about_approved");
   hold_right(); expect_view(V_SETTINGS, S_ABOUT);     // select leaves the page too
   hold_right(); expect_view(V_ABOUT, -1);
@@ -1868,8 +1885,9 @@ static void t_flash(void)
   sim.flash_fail = 1;                               // the erase before the save is refused by the chip
   tap_key("MEASURE"); expect_view(V_CAL_DONE, -1);
   expect("a save that fails is reported: Not saved", U.cal_save_bad && says("Not saved") && says("Measured, but flash didn't keep it"));
-  // The paragraph under it is the H4's
-  expect("its explanation still speaks of H4s whose chip reports 128 KB", says("On H4s whose chip reports 128 KB of flash"));
+  // (Until V0.2 the paragraph under it was the H4's, about chips that report 128 KB of flash)
+  expect("its explanation says what to do, and nothing about another unit's chip",
+         says("The calibration works until you switch off, but it did not save. Try once more; if it fails again, please open an issue on GitHub.") && !says("H4"));
   shot("cal_not_saved");
   expect("the calibration saved before is still in the slot", get_properties(0) && get_properties(0)->_cal_frequency0 == 1500000);
 
@@ -1884,7 +1902,8 @@ static void t_flash(void)
   expect("on again: the HF slot reads as empty, the other four are whole", !get_properties(0) && get_properties(1) && get_properties(2) && get_properties(3) && get_properties(4));
   expect("it starts normally, on 20m with its own calibration", U.active && U.view == V_CHECK && dt_band == 5 && dt_cal_ok());
   tap_key("BAND"); tap_text("HF"); expect_view(V_BANDS, -1);
-  expect("the other HF bands are back to NO CAL", item(3, "40m", "NO CAL") && item(5, "20m", NULL) && !item(5, "20m", "NO CAL"));
+  expect("the other HF bands are back to NO CAL; 20m shows its own calibration as BAND ONLY",
+         item(3, "40m", "NO CAL") && item(5, "20m", "BAND ONLY") && !says("SLOT"));
   shot("bands_hf_after_power_cut");
   expect("no flash rule was broken through any of it", sim.flash_bad == 0);
   tap_key("BACK"); tap_key("BACK"); expect_view(V_CHECK, -1);

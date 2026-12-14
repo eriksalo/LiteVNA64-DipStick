@@ -738,8 +738,13 @@ static void build_cal_done(const dt_model_t *m) {
     dt_text(80, 40, &dt_font_title, T->warn, DT_LEFT, "Not saved");
     dt_text(80, 76, &dt_font_small, T->muted, DT_LEFT, "Measured, but flash didn't keep it");
     wrap(18, 112, DT_W - 36, &dt_font_body, T->para,
+#ifdef DT_LITEVNA
+         "The calibration works until you switch off, but it did not save. "
+         "Try once more; if it fails again, please open an issue on GitHub.", 18);
+#else
          "The calibration works until you switch off, but it did not save. On H4s whose chip reports 128 KB of flash, "
          "the upper flash is not guaranteed. Try once more; if it fails again, please open an issue on GitHub.", 18);
+#endif
     soft_keys(m);
     return;
   }
@@ -799,10 +804,15 @@ static void build_about(const dt_model_t *m) {
             "Free and open source (GPL). Experimental build of the NanoVNA-F V2 port for the NanoVNA-F V3; DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
 #elif defined(DT_FV2)
             "Free and open source (GPL). This port is its own firmware for the NanoVNA-F V2; DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
+#elif defined(DT_LITEVNA)
+            "Free and open source (GPL). This port runs on AetherVNA's hardware layer (the AetherSDR project); DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
 #elif defined(DT_V2)
             "Free and open source (GPL). This port runs on the NanoVNA V2 firmware (nanovna-v2); DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
 #else
             "Free and open source (GPL). Built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.", 18) + 8;
+#endif
+#ifdef DT_LITEVNA
+  const int credits_end = y - 4;                     // where the stamp ends: it goes over the credits
 #endif
   y += wrap(18, y, DT_W - 36, &dt_font_small, T->muted,
             "Text: Atkinson Hyperlegible, Braille Institute (SIL OFL). Presets: ideas from NanoAnalyzer by pcpackrat.", 15) + 10;
@@ -813,6 +823,9 @@ static void build_about(const dt_model_t *m) {
   qr_block(DT_W - gap - side, y, &dt_qr_youtube, scale, "YouTube: Dude Tested");
   if (m->stamp) {                              // easter egg: 5 taps on this screen
     int sw = DT_W - 16, sh = 64, sx = 8, sy = 124;   // over the credits text
+#ifdef DT_LITEVNA
+    sh = credits_end - sy;                           // all of it: this port's credits run a line longer
+#endif
     dt_rect(sx, sy, sw, sh, T->bg);
     dt_frame(sx, sy, sw, sh, 3, T->accent);
     dt_frame(sx + 6, sy + 6, sw - 12, sh - 12, 1, T->accent);

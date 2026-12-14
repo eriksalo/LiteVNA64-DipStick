@@ -672,13 +672,14 @@ static void start(void) {
   state = 2;
   return;
 #endif
+  config_load();
+  dt_apply_rotation();                      // the power-on screen too is drawn the way up that was saved
   centred(220, "DipStick", C_ACCENT, 3);
   centred(260, "LiteVNA 64", C_MUTED, 1);
   if (hw & LV_NO_SYNTH) {                   // carry on: the screens can still be tried
     centred(300, "Signal source does not answer", C_BAD, 1);
     lv_sleep_ms(3000);
   }
-  config_load();
   if (load_properties(0)) {                 // like NanoVNA-D: start on the first saved calibration, if there is one
     set_sweep_points(101);
     frequency0 = 13825000; frequency1 = 14525000;
