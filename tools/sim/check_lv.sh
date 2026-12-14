@@ -21,8 +21,9 @@ CC=${CC:-gcc}
 SAN="-O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined"
 MOD=../../vna_modules
 LV=../../LITEVNA64
-# The port's flags as LITEVNA64/compile.sh has them, with a fixed build name
-LV_FLAGS="-std=gnu11 -fno-strict-aliasing -fsingle-precision-constant -DDT_V2 -DDT_LITEVNA -DDT_HOST_PORT_ARROW -DDT_BUILD=\"sim-0a1b2c3\" -I$LV -I../.. -I$MOD"
+# The port's flags as LITEVNA64/compile.sh has them. The build's name and id are fixed ones, so the
+# recorded screens do not change with every commit; the id has hex letters, as a real one can
+LV_FLAGS="-std=gnu11 -fno-strict-aliasing -fsingle-precision-constant -DDT_V2 -DDT_LITEVNA -DDT_HOST_PORT_ARROW -DDT_BUILD=\"V0.2-sim\" -DDT_BUILD_ID=\"0A1B2C3-sim\" -I$LV -I../.. -I$MOD"
 # dt_text() and dt_gfx_begin() pass through the simulator, so the script can read the screen
 LV_LINK="-Wl,--wrap=dt_text -Wl,--wrap=dt_gfx_begin"
 

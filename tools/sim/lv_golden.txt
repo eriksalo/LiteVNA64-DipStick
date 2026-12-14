@@ -54,8 +54,8 @@ settings_75_ohm 55c3674f548601ae
 check_75_ohm 47677005999d79af
 settings_firmware_update a4cd77eb5a0c7d2f
 touch_calibration faa4a2c2e22fd225
-about 642d56ad4809fdcd
-about_approved 08a1e7c6c2aaf17f
+about 41625ef64f9b2253
+about_approved f67f6de3cfe2530d
 stop_no_clock ae362214777362f3
 power_on_no_signal_source 76ae575815c01f01
 cal_done_band_only a38cd3bbb766302e

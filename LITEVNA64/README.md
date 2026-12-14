@@ -19,7 +19,8 @@ It was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
 the DipStick menu, and its owner went through the checks under *What to test
 first* and reported that it works. No measurements were compared against
 another instrument. Expect rough edges, and please report what you see, with
-the hardware version printed on the back of your unit.
+the hardware version printed on the back of your unit. The source here now
+builds V0.2-m0, which has not run on a unit yet.
 
 **Going back to the stock firmware failed on the one unit tried.** That unit
 is labelled HW version 64-0.3.1. Stock v1.4.10 (`liteVNA64-260713.bin`) was
@@ -76,14 +77,25 @@ not work on the test unit: read *Going back to the stock firmware* first.
 3. Send `LiteVNA64_DipStick-V0.1.bin` (on the
    [Releases page](https://github.com/eriksalo/LiteVNA64-DipStick/releases), or build it, below). `lv_flash.py` here does it from
    Windows, Linux or macOS (Python 3 with pyserial); it sends the same bytes
-   as the open NanoVNA V2 project's `bootload_firmware.py`, checks that the
-   file is built for the right address, and writes only to a unit that is in
-   its bootloader:
+   as the open NanoVNA V2 project's `bootload_firmware.py`, says what the
+   file is before it sends anything, checks that it is built for the right
+   address, and writes only to a unit that is in its bootloader:
    ```
+   python LITEVNA64/lv_flash.py check --file LiteVNA64_DipStick-V0.1.bin
+   python LITEVNA64/lv_flash.py --list
    python LITEVNA64/lv_flash.py info  --port COM12
    python LITEVNA64/lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin --dry-run
    python LITEVNA64/lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin
    ```
+   `check` needs no unit. It prints the build found inside the file, the kind
+   of file (firmware, eraser, info or unknown), its size, CRC32 and SHA-256,
+   and compares the SHA-256 with a `.sha256` file or a `SHA256SUMS.txt` lying
+   beside it; for a file built from V0.2 on it says so when there is neither.
+   `--list` shows the serial ports with their USB VID:PID. `flash`
+   prints the same facts first, with or without `--dry-run`, and refuses a
+   file whose checksum is wrong, the eraser (unless `--allow-eraser` is
+   given) and any file it cannot name, stock firmware included (unless
+   `--allow-unknown` is given). It opens only a port that `--list` shows.
    Any other tool that speaks the NanoVNA V2 update protocol should do as well.
 4. The unit restarts by itself into DipStick.
 
@@ -95,7 +107,8 @@ the "Latest firmware and software" folder linked from
 AetherVNA's notes record that a restart with the jog held to one side started
 the processor's built-in ROM loader ("AT32 Bootloader DFU") instead. Nothing
 is lost if that happens (switch off, unplug USB, switch on), but never send
-anything to that loader: it can erase Zeenko's bootloader.
+anything to that loader: it can erase Zeenko's bootloader. `lv_flash.py`
+refuses a port that reports that loader's USB identity (2e3c:df11).
 
 ### Going back to the stock firmware
 
@@ -121,7 +134,12 @@ Two helper files build from this directory. Neither is a DipStick:
 `sh compile.sh eraser` makes a file that only clears DipStick's saved data
 and says so on the screen; `sh compile.sh info` makes one that writes nothing
 and shows the option bytes and facts about the bootloader, with a read-only
-`dump` console command.
+`dump` console command. Their file names begin `LiteVNA64_Eraser` and
+`LiteVNA64_Info`, and the build id inside them ends in `-eraser` and `-info`.
+`lv_flash.py` knows them by the text of their screens as well: a file that
+holds the eraser's text is the eraser whatever its build id says, and a file
+whose build id and contents disagree is unknown. It sends the eraser only
+with `--allow-eraser`, and a stock firmware file only with `--allow-unknown`.
 
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
 uses for the same purpose. Where the stock firmware keeps its own settings
@@ -141,7 +159,8 @@ is outside that area and DipStick never writes there.
 ## USB console
 
 A serial port (it reports itself as AetherVNA's, since that code is unchanged).
-`help` lists the commands: `version`, `capture` (the screen as text, in the
+`help` lists the commands: `version` (the version and the exact build, as
+under *Building*), `capture` (the screen as text, in the
 format AetherVNA's `host/screenshot.py` turns into a PNG), `erase`,
 `bootloader`, `reset`. AetherVNA's measurement commands are not here: for
 those, run AetherVNA itself.
@@ -154,9 +173,24 @@ Needs only `arm-none-eabi-gcc`.
 sh LITEVNA64/compile.sh        # or: make -C LITEVNA64
 ```
 
-gives `LITEVNA64/build/LiteVNA64_DipStick-V0.1.bin` (about 118 KB; 74 KB of
-the 96 KB of RAM). If the compiler is not on the PATH, set `CROSS` to its
-prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-`.
+gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` (about 118 KB;
+74 KB of the 96 KB of RAM) and its SHA-256 beside it, in a file of the same
+name with `.sha256` added. If the compiler is not on the PATH, set `CROSS` to
+its prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-`.
+
+`V0.2-m0` is the version, which the About screen shows. `<id>` says which
+build exactly: the git short hash with its letters in upper case, `-dirty`
+when `LITEVNA64` or `vna_modules` hold a change or a new file that is not
+committed (`nogit` when git cannot say), then the kind of file: `-fw` for the
+firmware, `-eraser`, `-info`. For example
+`LiteVNA64_DipStick-V0.2-m0-1A2B3C4-fw.bin`. Both are inside the file, in the
+line the console's `version` prints, and `lv_flash.py check` reads them from
+there. The file holds no date or time: the same commit built again gives the
+same bytes. `VERSION` (11 characters at most) and `BUILD_ID` can be set in the
+environment; a `BUILD_ID` set there must end in the kind being built.
+
+`python tools/check_lv_flash.py` checks, without a unit, what `lv_flash.py`
+says about a file and what it refuses, and the build ids `compile.sh` refuses.
 
 ## How it is put together
 
@@ -166,14 +200,14 @@ prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/a
 | `board.c`, `board.h` | The only code that touches AetherVNA's: one raw S11 reading at a frequency, the screen turned upright, jog, touch, battery, flash. It also supplies the two functions AetherVNA's main loop calls for its own screens, which is how DipStick gets to run |
 | `dipstick.c` | The NanoVNA-D names DipStick is written against (sweep, one-port calibration, storage, input), after `NANOVNA_F_V2/dipstick.c` |
 | `console.c` | The USB console |
-| `lv_flash.py` | Sends a firmware file through Zeenko's bootloader |
+| `lv_flash.py` | Says what a firmware file is, and sends it through Zeenko's bootloader |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
 
 AetherVNA's own calibration, screens, SD card and console are left out; the
 linker drops what `vna.c` then no longer needs. To move to a newer AetherVNA,
 copy the same files over `aether/` and rebuild.
 
-Shared code changed for this port: three lines in `vna_modules/dt_ui.c` (the
+Shared code changed for this port: eight lines in `vna_modules/dt_ui.c` (the
 About screen's version line, under `DT_LITEVNA`).
 
 ## What to test first

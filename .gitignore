@@ -5,6 +5,7 @@ build*
 test
 python
 *.py
+__pycache__/
 *.ipynb
 TAGS
 .emacs-dirvars

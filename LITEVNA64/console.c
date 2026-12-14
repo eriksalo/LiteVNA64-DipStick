@@ -8,8 +8,13 @@
 #include "aether/hw.h"
 #include "board.h"
 
+// The milestone and the exact build, from compile.sh. lv_flash.py finds the "version" line inside an
+// image file and reads both from it; the line has no date or time, so the same sources give the same file.
 #ifndef DT_BUILD
 #define DT_BUILD "unknown"
+#endif
+#ifndef DT_BUILD_ID
+#define DT_BUILD_ID "nogit"
 #endif
 
 static int streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
@@ -30,7 +35,7 @@ void console_line(char *line)
                  "bootloader  restart ready for a firmware file\r\n"
                  "reset       restart\r\n");
     }
-    else if (streq(line, "version")) con_puts("DipStick for LiteVNA 64 " DT_BUILD " " __DATE__ " " __TIME__ " (hardware layer: AetherVNA)\r\n");
+    else if (streq(line, "version")) con_puts("DipStick for LiteVNA 64 " DT_BUILD " " DT_BUILD_ID " (hardware layer: AetherVNA)\r\n");
     else if (streq(line, "capture")) dipstick_screenshot();
     else if (streq(line, "erase")) { dipstick_erase_all(); con_puts("erased; restart to begin afresh\r\n"); }
     else if (streq(line, "bootloader") || streq(line, "reset")) {

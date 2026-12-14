@@ -45,6 +45,9 @@
 #ifndef DT_BUILD
 #define DT_BUILD "unknown"
 #endif
+#ifndef DT_BUILD_ID
+#define DT_BUILD_ID "nogit"
+#endif
 
 //------------------------------------------------------------------------------
 // What things cost on the unit, in microseconds. The reading is the plan's
@@ -1469,7 +1472,7 @@ static void t_about(void)
 {
   printf("17. About\n");
   tap_text("About"); expect_view(V_ABOUT, -1);
-  expect("About shows DT-1.16 and LiteVNA 64 port V0.1", says("DT-1.16 \x80 LiteVNA 64 port V0.1") && says("DipStick"));
+  expect("About shows DT-1.16 and LiteVNA 64 port with the build's name", says("DT-1.16 \x80 LiteVNA 64 port " DT_BUILD) && says("DipStick"));
   // The credits paragraph is the V2_2 port's
   expect("its credits still say the port runs on the NanoVNA V2 firmware", says("This port runs on the NanoVNA V2 firmware (nanovna-v2)"));
   shot("about");
@@ -1629,7 +1632,7 @@ static void t_lost_click(void)
 int main(int argc, char **argv)
 {
   setvbuf(stdout, NULL, _IOLBF, 0);
-  printf("DipStick for the LiteVNA 64 in the simulator (build %s)\n", DT_BUILD);
+  printf("DipStick for the LiteVNA 64 in the simulator (build %s %s)\n", DT_BUILD, DT_BUILD_ID);
   signal(SIGALRM, sim_out_of_time);
   alarm(SIM_REAL_SECONDS);
   sim_flash_map();
