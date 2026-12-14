@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# One check for the PC simulators of the full-screen DipStick: builds and runs
+# the LiteVNA 64 simulator (lv_sim.c: the port's real code on a stand-in board)
+# and the three dt_sim builds (H4, V2_2, F_V2), all with the address and
+# undefined-behaviour sanitizers, as CI does. Linux or WSL with gcc. From
+# anywhere:
+#   tools/sim/check_lv.sh
+# The last line is PASS or FAIL and the exit code says the same. The full
+# output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
+# A simulator that is still running after two minutes is stopped and counted
+# as failed (each takes a few seconds).
+# The LiteVNA simulator's compiler flags are written here and nowhere else.
+#
+# After a change that is meant to change a screen: look at the pictures in
+# out_lv/, then record them with   ./lv_sim --update lv_golden.txt
+set -u
+cd "$(dirname "$0")" || { echo FAIL; exit 1; }
+export ASAN_OPTIONS=detect_leaks=0
+
+CC=${CC:-gcc}
+SAN="-O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined"
+MOD=../../vna_modules
+LV=../../LITEVNA64
+# The port's flags as LITEVNA64/compile.sh has them, with a fixed build name
+LV_FLAGS="-std=gnu11 -fno-strict-aliasing -fsingle-precision-constant -DDT_V2 -DDT_LITEVNA -DDT_HOST_PORT_ARROW -DDT_BUILD=\"sim-0a1b2c3\" -I$LV -I../.. -I$MOD"
+# dt_text() and dt_gfx_begin() pass through the simulator, so the script can read the screen
+LV_LINK="-Wl,--wrap=dt_text -Wl,--wrap=dt_gfx_begin"
+
+LIMIT=120   # seconds for one run
+
+fails=0
+bad() { fails=$((fails + 1)); echo "BAD  $1"; }
+
+# build NAME OUTPUT ARGS...: compile and link one simulator
+build() {
+  local name=$1 out=$2; shift 2
+  rm -f "$out"
+  # shellcheck disable=SC2086
+  if ! $CC $SAN "$@" -o "$out" -lm > "out_lv/log/build_$out.log" 2>&1; then
+    bad "$name: does not build"
+    head -n 30 "out_lv/log/build_$out.log"
+    return 1
+  fi
+}
+# run NAME PROGRAM ARGS...: passes if it exits 0 in time and prints its ALL PASSED line
+run() {
+  local name=$1 prog=$2 log="out_lv/log/$2.log" rc; shift 2
+  [ -x "./$prog" ] || return 1
+  timeout -k 5 "$LIMIT" "./$prog" "$@" > "$log" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ] && grep -a -q "ALL PASSED" "$log"; then
+    echo "ok   $name: $(grep -a "ALL PASSED" "$log" | tail -n 1)"
+  else
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then bad "$name: still running after $LIMIT s, stopped (all of it: tools/sim/$log)"
+    else bad "$name (all of it: tools/sim/$log)"; fi
+    grep -a -A1 "  FAIL \|ERROR\|runtime error\|^FAILED\|golden: can't" "$log" | cut -c1-400 | head -n 60
+  fi
+}
+
+mkdir -p out out_lv/log || { echo FAIL; exit 1; }
+rm -f out_lv/*.ppm
+
+# shellcheck disable=SC2086
+build "LiteVNA 64" lv_sim $LV_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+run "LiteVNA 64" lv_sim --check lv_golden.txt
+
+build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
+run "H4" dt_sim --check h4_golden.txt
+
+build "V2_2" dt_sim_v2 -DDT_V2 -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
+run "V2_2" dt_sim_v2
+
+build "F_V2" dt_sim_fv2 -DDT_V2 -DDT_FV2 -DDT_SCALE2=3 -I../.. -I$MOD -I../../NANOVNA_F_V2 dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c ../../NANOVNA_F_V2/dt_fonts_x15.c
+run "F_V2" dt_sim_fv2
+
+if [ "$fails" -eq 0 ]; then echo PASS; exit 0; fi
+echo FAIL
+exit 1

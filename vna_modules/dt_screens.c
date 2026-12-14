@@ -975,7 +975,7 @@ int dt_chart_hit(const dt_model_t *m, int x, int y) {
 }
 
 static void build_chart(const dt_model_t *m) {
-  char b1[24], b2[24];
+  char b1[40], b2[24];   // b1: with the OPEN on PORT 1 the Z line runs to millions of ohms, at most 32 with the NUL
   // Marker readout
   int y = DT_STATUS_H, h = 90;
   highlight(y, h, T->accent);
