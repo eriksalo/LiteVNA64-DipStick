@@ -54,6 +54,10 @@ const dt_band_t dt_bands[DT_BAND_COUNT] = {
   { 968000000,  988000000, "ADS-B 978"},
   {1080000000, 1100000000, "ADS-B 1090"},
 #endif
+#ifdef DT_LITEVNA
+  // 2.4 GHz ISM (WiFi, Bluetooth, Zigbee): the sweep shows 2350 to 2550 MHz, inside the 1 to 3 GHz calibration range.
+  {2400000000U, 2500000000U, "2.4 GHz"},
+#endif
 };
 
 // Sparse ITU edge overrides (flash). Bands not listed keep dt_bands[] edges.
@@ -112,6 +116,9 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
     /* ADS978*/ {        0, 978000000UL,         0,         0,         0 },
     /* ADS1090*/{        0,1090000000UL,         0,         0,         0 },
 #endif
+#ifdef DT_LITEVNA
+    /* 2.4GHz*/ {        0,         0,         0,         0,         0 },
+#endif
   },
   { /* Region 2 (Americas) — ARRL / FCC Extra */
     /* 160m  */ { 1821500UL,  1805000UL,  1921500UL,  1885000UL,         0 },
@@ -142,6 +149,9 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
     /* ADS978*/ {        0, 978000000UL,         0,         0,         0 },
     /* ADS1090*/{        0,1090000000UL,         0,         0,         0 },
 #endif
+#ifdef DT_LITEVNA
+    /* 2.4GHz*/ {        0,         0,         0,         0,         0 },
+#endif
   },
   { /* Region 3 (Asia-Pacific) — IARU R3 2024 */
     /* 160m  */ { 1815000UL,  1835000UL,  1920000UL,  1855000UL,         0 },
@@ -171,6 +181,9 @@ static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
 #ifdef DT_V2
     /* ADS978*/ {        0, 978000000UL,         0,         0,         0 },
     /* ADS1090*/{        0,1090000000UL,         0,         0,         0 },
+#endif
+#ifdef DT_LITEVNA
+    /* 2.4GHz*/ {        0,         0,         0,         0,         0 },
 #endif
   },
 };
