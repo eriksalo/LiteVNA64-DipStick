@@ -222,6 +222,18 @@ About screen's version line, under `DT_LITEVNA`).
    at 100 MHz.
 5. Settings survive a restart.
 
+V0.2-m0 changes how the existing screens behave in these places. All of it
+has run in the PC simulator (`tools/sim/check_lv.sh`) and none of it on a
+unit, so at the first flash of a V0.2 file check these too:
+
+6. Rest a finger on Settings > Theme for five seconds, shift it about, then
+   lift it: the theme changes once. The next tap anywhere works. Quick taps
+   on DOWN each move the highlight.
+7. Hold a finger on the panel while switching on: nothing opens, and after
+   it has lifted, taps work.
+8. Rest a finger on the panel through a few sweeps in Antenna Check: the
+   readings should be the same as with the hands off.
+
 ## Licence and credits
 
 GPL v3 or later. DipStick by HamRadioDude, on NanoVNA-D by DiSlord, from the

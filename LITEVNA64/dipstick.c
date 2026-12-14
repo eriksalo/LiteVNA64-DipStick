@@ -515,7 +515,7 @@ static void ui_touch_cal_exec(void) {
   }
 out:
   key_wait_up = lv_keys() != 0;
-  touch_down = 0;
+  touch_settle();                           // a finger still on a cross is not a tap on the screen that comes back
   request_to_redraw(REDRAW_ALL);
 }
 
@@ -637,6 +637,7 @@ static void start(void) {
   dt_ui_start();
   redraw_request = REDRAW_ALL;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
+  touch_settle();                           // a finger on the panel as the unit is switched on is not a tap
   state = 1;
 }
 

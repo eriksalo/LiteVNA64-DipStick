@@ -118,6 +118,8 @@ static struct {
   double touch_gain[2], touch_off[2];     // a panel that differs from AetherVNA's bench unit
   int click_in_redraw;
   int touch_jump, touch_reads;            // a panel that reads every other time this many pixels further down
+  int touch_bounce, touch_gap_us;         // a finger that loses contact once in this many microseconds (0: never), for this long
+  uint64_t touch_since;                   // when the finger now on the panel came down
   // how long the firmware leaves the jog and the panel unread
   uint64_t read_us, poll_end_us;          // the last time it read them (0: not since switch-on); when the main loop last ended a turn
   int read_skip, read_drew;               // the stretch now running: has a reason of its own, and is not counted; drew on the screen
@@ -308,7 +310,10 @@ static void sim_levels(int reading)
   }
   while (sim.n_ev && sim.ev[0].t <= sim.us) {
     if (sim.ev[0].kind == EV_KEYS) sim.keys = sim.ev[0].a;
-    else if (sim.ev[0].kind == EV_TOUCH) { sim.touch = 1; sim.touch_x = sim.ev[0].a; sim.touch_y = sim.ev[0].b; }
+    else if (sim.ev[0].kind == EV_TOUCH) {
+      if (!sim.touch) sim.touch_since = sim.us;
+      sim.touch = 1; sim.touch_x = sim.ev[0].a; sim.touch_y = sim.ev[0].b;
+    }
     else sim.touch = 0;
     sim.n_ev--;
     memmove(&sim.ev[0], &sim.ev[1], sim.n_ev * sizeof sim.ev[0]);
@@ -332,6 +337,8 @@ int lv_touch_raw(int *a, int *b)
   if (!sim.touch) return 0;
   sim_seen();
   sim_tick(300);
+  // Not in the first 0.1 s of a touch: the tap itself is to be taken
+  if (sim.touch_bounce && sim.us - sim.touch_since > 100000 && (sim.us - sim.touch_since) % (uint64_t)sim.touch_bounce < (uint64_t)sim.touch_gap_us) return 0;
   int jump = sim.touch_reads++ & 1 ? sim.touch_jump : 0;
   int px = sim.rot_alt ? LV_W - 1 - sim.touch_x : sim.touch_x;
   int py = sim.rot_alt ? LV_H - 1 - (sim.touch_y + jump) : sim.touch_y + jump;
@@ -730,21 +737,27 @@ static void tap_text(const char *label)
   if (!find_text(label, 0, &x, &y)) { nothing_says(label); return; }
   tap(x, y);
 }
-// Tap a key of the bottom row by its label. The arrow keys are drawn, not written: those are
-// found through the key layout.
-static void tap_key(const char *label)
+// Where a key of the bottom row is, by its label. The arrow keys are drawn, not written: those
+// are found through the key layout.
+static int find_key(const char *label, int *x, int *y)
 {
-  int x, y;
-  if (find_text(label, 1, &x, &y)) { tap(x, y); return; }
-  x = -1;
+  if (find_text(label, 1, x, y)) return 1;
   if (!strcmp(label, DT_KEY_UP) || !strcmp(label, DT_KEY_DOWN))
     for (int px = 0; px < DT_W; px++) {
       int k = dt_key_at(&M, px);
-      if (k >= 0 && M.keys[k] && !strcmp(M.keys[k], label)) { x = px + 12; break; }
+      if (k >= 0 && M.keys[k] && !strcmp(M.keys[k], label)) { *x = px + 12; *y = DT_KEYS_Y + 16; return 1; }
     }
-  if (x < 0) { nothing_says(label); return; }
-  tap(x, DT_KEYS_Y + 16);
+  return 0;
 }
+// Tap a key of the bottom row by its label
+static void tap_key(const char *label)
+{
+  int x, y;
+  if (!find_key(label, &x, &y)) { nothing_says(label); return; }
+  tap(x, y);
+}
+// A finger put down on one spot and left there for `ms`
+static void rest(int x, int y, int ms) { touch_at(gap(), x, y, ms); run(); }
 // Row i of the list on screen
 static int item(int i, const char *label, const char *value)
 {
@@ -858,7 +871,8 @@ static void section(const char *title, int saved)
   sim.init_result = 0;
   sim.usb_busy_from = sim.usb_busy_until = 0;
   sim.noise_off = sim.meas_fail = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
-  sim.touch_jump = sim.touch_reads = 0;
+  sim.touch_jump = sim.touch_reads = sim.touch_bounce = 0;
+  sim.touch_gap_us = 2500;
   if (saved == SAVED_ERASED) {
     sim_flash_writable(1);
     memset(SIM_FLASH, 0xFF, SIM_FLASH_SIZE);
@@ -1102,23 +1116,20 @@ static void t_touch(void)
   expect("the new screen is drawn only once the finger has lifted", sim.last_blit_us - t0 > 1500 * MS && sim.last_blit_us - t0 < 2000 * MS);
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 
-  // Left on for more than 2 s. dt_ui.c stops waiting for the finger after 2 s and leaves
-  // touch_check() believing it is still down. On this port touch_check() is only called while
-  // the panel is touched (the port's input_poll()), so it never sees the finger lift, and
-  // every later touch reads as that same finger: touch is dead until the unit is switched off.
+  // Left on for more than 2 s. dt_ui.c stops waiting for the finger after 2 s, with touch_check()
+  // still holding it to be down. The port's input_poll() asks for the panel again when the finger
+  // lifts, so touch_check() sees that, and the next tap is a new one. (Until V0.2 it asked only
+  // while the panel read touched: the lift was never seen, every later touch was taken for that
+  // same finger, and touch was dead until the unit was switched off.) More of this in section 24.
   t0 = sim.us + T_GAP * MS;
   touch_at(T_GAP, x, y, 3000); run();
   expect("a finger left on Settings for 3 s opens it once too", U.view == V_SETTINGS && U.sel == 0 && DT_THEME_IDX == 0);
   expect("and the screen changes 2 s after the touch began, when the wait gives up", sim.last_blit_us - t0 > 2000 * MS && sim.last_blit_us - t0 < 2700 * MS);
   tap_key("MENU");
-  expect("FAULT, as observed: after that a tap on MENU does nothing", U.view == V_SETTINGS);
-  tap_key("DOWN"); tap_text("About");
-  expect("FAULT, as observed: nor does any other tap", U.view == V_SETTINGS && U.sel == 0);
-  hold_left(); expect_view(V_MENU, M_SETTINGS);     // the jog still works
-  off_on();
-  expect_view(V_MENU, M_CAL);
-  tap_text("Settings");
-  expect("off and on brings touch back", U.view == V_SETTINGS);
+  expect("after that a tap on MENU goes to the menu", U.view == V_MENU && U.sel == M_SETTINGS);
+  tap_text("Settings"); tap_key("DOWN"); tap_text("About");
+  expect("and so does every other tap: Settings, DOWN, About", U.view == V_ABOUT);
+  tap_key("BACK"); expect_view(V_SETTINGS, S_ABOUT);
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 }
 
@@ -1822,7 +1833,7 @@ static void t_lost_click(void)
 
 static void t_touch_faults(void)
 {
-  section("23. A touch that jumps about, and touch calibration after touch has gone dead", SAVED_ERASED);
+  section("23. A touch that jumps about, and touch calibration after a finger left on the panel", SAVED_ERASED);
   expect_view(V_MENU, M_CAL);
   // touch_check() takes a touch only when two readings 3 ms apart agree to 16 pixels. A panel that
   // reads Antenna Check and SWR Chart, 100 pixels further down, in turn never gives it two that agree.
@@ -1837,14 +1848,10 @@ static void t_touch_faults(void)
   expect("the same place, touched steadily, opens Antenna Check (no band yet, so the band groups)", U.view == V_GROUPS);
   hold_left(); expect_view(V_MENU, 0);
 
-  // The fault of section 3 once more: a finger left on for 3 s, and touch is dead. Touch calibration
-  // begins by waiting for the panel to read untouched (dt_touch_calibrate() in dt_ui.c) and ends by
-  // taking it as untouched (ui_touch_cal_exec() in dipstick.c). Either one puts touch_check() right,
-  // so touch is back without switching off.
+  // A finger left on for 3 s, as in section 3, then touch calibration by jog: taps go on working after it.
   find_text("Settings", 0, &x, &y);
   touch_at(T_GAP, x, y, 3000); run();
-  tap_key("MENU");
-  expect("FAULT, as observed: after a finger left on Settings for 3 s, a tap on MENU does nothing", U.view == V_SETTINGS && U.sel == 0);
+  expect("a finger left on Settings for 3 s opens it", U.view == V_SETTINGS && U.sel == 0);
   for (int i = 0; i < S_COUNT && U.sel != S_TOUCH; i++) click_left();
   expect_view(V_SETTINGS, S_TOUCH);
   float ax = config.touch_ax;
@@ -1854,10 +1861,128 @@ static void t_touch_faults(void)
   expect("touch calibration, started with the jog and left with a jog click, changes nothing in the touch map",
          port_said("Touch calibration") && U.view == V_SETTINGS && config.touch_ax == ax);
   tap_key("MENU");
-  expect("and after it touch works again: a tap on MENU opens the menu", U.view == V_MENU && U.sel == M_SETTINGS);
+  expect("and after it a tap on MENU opens the menu", U.view == V_MENU && U.sel == M_SETTINGS);
   tap_text("Settings");
   expect("and the next tap acts once: Settings opens, and nothing in it is changed", U.view == V_SETTINGS && U.sel == 0 && DT_THEME_IDX == 0);
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
+}
+
+static void t_finger_rests(void)
+{
+  static const int rest_ms[4] = {1500, 2500, 10000, 60000};
+  char b[200];
+  int x, y;
+  section("24. A finger left on the panel", SAVED_ERASED);
+  // dt_ui.c waits up to 2 s for a finger to lift after it has acted on a tap. However long the
+  // finger then stays, the tap is acted on once, and the tap after it is a new one.
+  // On a list: the Theme row of Settings, where every tap changes the theme and saves it.
+  tap_text("Settings"); expect_view(V_SETTINGS, 0);
+  find_text("Theme", 0, &x, &y);
+  for (int i = 0; i < 4; i++) {
+    int theme = DT_THEME_IDX, calls = sim.flash_calls;
+    rest(x, y, rest_ms[i]);
+    snprintf(b, sizeof b, "a finger left on Theme for %.1f s changes the theme once and saves it once", rest_ms[i] / 1e3);
+    expect(b, U.view == V_SETTINGS && DT_THEME_IDX == (theme + 1) % DT_THEME_COUNT && sim.flash_calls == calls + 2);
+    tap_key("DOWN");
+    expect("and the tap after it is taken: DOWN moves the highlight", U.view == V_SETTINGS && U.sel == 1);
+    tap_key("UP");
+  }
+  // A finger that loses contact for a moment, as one that shifts its weight may. touch_check()
+  // takes a finger as lifted only when the panel reads untouched for 30 ms on end: a shorter gap is
+  // not a lift, and what follows it is not a new tap. (Each change of theme is a flash erase and
+  // write: a finger that rested on a row and kept acting would wear the flash as well.)
+  int theme = DT_THEME_IDX, calls = sim.flash_calls;
+  sim.touch_bounce = 50000;
+  rest(x, y, rest_ms[2]);
+  sim.touch_bounce = 0;
+  expect("a finger that loses contact for 2.5 ms twenty times a second, left on Theme for 10 s, changes the theme once too",
+         U.view == V_SETTINGS && DT_THEME_IDX == (theme + 1) % DT_THEME_COUNT && sim.flash_calls == calls + 2);
+  theme = DT_THEME_IDX; calls = sim.flash_calls;
+  sim.touch_bounce = 500000; sim.touch_gap_us = 20000;
+  rest(x, y, rest_ms[2]);
+  sim.touch_bounce = 0; sim.touch_gap_us = 2500;
+  expect("and so does one that loses contact for 20 ms twice a second: one change, saved once",
+         U.view == V_SETTINGS && DT_THEME_IDX == (theme + 1) % DT_THEME_COUNT && sim.flash_calls == calls + 2);
+  // The two sides of that limit: a finger that rests for 3 s, is off the panel for a moment and
+  // rests for half a second more
+  static const int away_ms[2] = {20, 100};
+  for (int i = 0; i < 2; i++) {
+    theme = DT_THEME_IDX;
+    uint64_t t = sim.us + gap() * MS;
+    sim_event(t, EV_TOUCH, x, y); sim_event(t + 3000 * MS, EV_LIFT, 0, 0);
+    sim_event(t + (3000 + away_ms[i]) * MS, EV_TOUCH, x, y); sim_event(t + (3500 + away_ms[i]) * MS, EV_LIFT, 0, 0);
+    run();
+    int changes = (DT_THEME_IDX - theme + DT_THEME_COUNT) % DT_THEME_COUNT;
+    if (i == 0) expect("off the panel for 20 ms, it is the same finger: the theme changes once", U.view == V_SETTINGS && changes == 1);
+    else expect("off the panel for 100 ms, it has lifted and what follows is a new tap: the theme changes twice", U.view == V_SETTINGS && changes == 2);
+    tap_key("DOWN");
+    expect("and the tap after it is taken: DOWN moves the highlight", U.view == V_SETTINGS && U.sel == 1);
+    tap_key("UP");
+  }
+
+  // Touch calibration left with the jog while a finger is on its first cross. Back on Settings the
+  // Theme row is under that finger: it is not a tap there. (Until V0.2 the routine ended by taking
+  // the panel as untouched, whatever it read, and the finger changed the theme.)
+  for (int i = 0; i < S_COUNT && U.sel != S_TOUCH; i++) click_left();
+  expect_view(V_SETTINGS, S_TOUCH);
+  theme = DT_THEME_IDX;
+  float ax = config.touch_ax;
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD);
+  touch_at(3000, 40, 60, 2000);
+  jog_at(3030, LV_KEY_LEFT, 400);
+  run();
+  expect("touch calibration left with the jog while a finger is on a cross: the touch map is as it was, and the finger does nothing on the Settings screen that comes back",
+         port_said("Touch calibration") && U.view == V_SETTINGS && U.sel == S_TOUCH && config.touch_ax == ax && DT_THEME_IDX == theme);
+  tap_key("DOWN");
+  expect("and the tap after it is taken: DOWN moves the highlight", U.view == V_SETTINGS && U.sel == S_TOUCH + 1);
+  tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
+
+  // A finger already on the panel as the unit is switched on (in a pocket, or under the thumb
+  // that works the switch) is not a tap either. (Until V0.2 it was: it opened the row under it.)
+  theme = DT_THEME_IDX;
+  find_text("Settings", 0, &x, &y);
+  power_on();
+  sim_event(0, EV_TOUCH, x, y); sim_event(5000 * MS, EV_LIFT, 0, 0);
+  run();
+  expect("a finger on the Settings row from switch-on, for 5 s, opens nothing: the menu, with the highlight where it starts", U.view == V_MENU && U.sel == M_CAL);
+  tap(x, y);
+  expect("lifted and put down again it is a tap: Settings opens, and nothing in it is changed", U.view == V_SETTINGS && U.sel == 0 && DT_THEME_IDX == theme);
+  tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
+
+  // During a calibration step: the MEASURE key. A step reads neither jog nor panel while it
+  // measures (4.9 s), and the key of the screen that follows comes up under the same finger.
+  tap_text("Calibrate"); tap_text("HF all bands"); expect_view(V_CAL_STEP, -1);
+  find_key("MEASURE", &x, &y);
+  attach(DEV_OPEN); rest(x, y, rest_ms[0]);
+  expect("a finger left on MEASURE for 1.5 s measures the OPEN once: step 2, no warning", U.view == V_CAL_STEP && U.cal_step == 1 && U.cal_done == 1 && !U.cal_warn);
+  attach(DEV_SHORT); rest(x, y, rest_ms[1]);
+  expect("for 2.5 s, the SHORT once: step 3", U.view == V_CAL_STEP && U.cal_step == 2 && U.cal_done == 3 && !U.cal_warn);
+  attach(DEV_LOAD); rest(x, y, rest_ms[2]);
+  expect("for 10 s, the LOAD once: Calibrated, and the key that comes up under the finger there is not pressed", U.view == V_CAL_DONE && !U.cal_save_bad);
+  tap_key("REDO"); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN); rest(x, y, rest_ms[3]);
+  expect("for 60 s, most of them with the next step's MEASURE under the finger: the OPEN once, and step 2 is not measured",
+         U.view == V_CAL_STEP && U.cal_step == 1 && U.cal_done == 1 && !U.cal_warn);
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD); tap_key("MEASURE");
+  expect_view(V_CAL_DONE, -1);
+
+  // On a running Antenna Check: the band's up arrow, where every tap goes one band up
+  antenna(14.2e6, 20, 60);
+  tap_key("ANTENNA CHECK"); tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  find_key(DT_KEY_UP, &x, &y);
+  for (int i = 0; i < 4; i++) {
+    rest(x, y, rest_ms[i]);
+    snprintf(b, sizeof b, "a finger left on the up arrow for %.1f s goes up one band, from 20m to 17m", rest_ms[i] / 1e3);
+    expect(b, U.view == V_CHECK && dt_band == 6 && says("17m"));
+    // The first 2 s go to the wait for the finger. After that the sweep runs on under it: a
+    // finger that stays where it is asks for nothing (input_poll() in lv_input.c)
+    if (rest_ms[i] >= 10000)
+      expect("and 17m is swept under the resting finger: its result is on the screen when the finger lifts", U.have && says("BEST SWR") && !says("Sweeping..."));
+    tap_key(DT_KEY_DOWN);
+    expect("and the tap after it is taken: the down arrow goes back to 20m", U.view == V_CHECK && dt_band == 5);
+  }
 }
 
 int main(int argc, char **argv)
@@ -1896,8 +2021,9 @@ int main(int argc, char **argv)
   t_flash();
   t_lost_click();
   t_touch_faults();
+  t_finger_rests();
 
-  printf("24. Over the whole run\n");
+  printf("25. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);
