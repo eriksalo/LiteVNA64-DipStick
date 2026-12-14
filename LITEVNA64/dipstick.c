@@ -643,12 +643,14 @@ static void start(void) {
 
 void dipstick_poll(void) {
   static uint32_t first;
+  static bool waiting;
   if (state == 2) return;
   if (state == 0) {
     // Plugged into a computer at power-on: let it set up the USB link first (the screen start-up
-    // and a first flash write would each keep it waiting), but never for long
+    // and a first flash write would each keep it waiting), but never for long: 3 s from the first
+    // call here, whatever the millisecond count reads then
     uint32_t now = lv_ms();
-    if (!first) first = now | 1;
+    if (!waiting) { waiting = true; first = now; }
     if (lv_usb_busy() && now - first < 3000) return;
     start();
     return;

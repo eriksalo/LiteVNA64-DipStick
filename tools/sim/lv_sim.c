@@ -1707,28 +1707,30 @@ static void t_start_faults(void)
   shot_latch("power_on_no_signal_source");
   sim.init_result = 0;
 
-  // Plugged into a computer as it starts. dipstick_poll() means to let the computer set up USB
-  // first, for 3 s at most. It notes the time of its first call as `now | 1`, so that 0 can mean
-  // "not noted yet". When `now` is even that is 1 ms in the future, `now - first` wraps round
-  // to a huge number, and the unit starts at once. AetherVNA starts its millisecond count as the
-  // main loop begins, so the first call always comes at 0 ms.
-  power_on();
-  sim.usb_busy_until = 1200 * MS;
-  while (sim.powered && !U.active && sim.us < 10000 * MS) poll();
-  note("with a computer busy on USB for 1.2 s, the unit started its screen %.2f s after switch-on", sim.lvt_us / 1e6);
-  expect("FAULT, as observed: it does not wait for the computer at all", U.active && sim.lvt_us < 1200 * MS);
-  // The wait itself works when the first call comes at an odd millisecond
-  power_on();
-  sim.us = 1 * MS;
-  sim.usb_busy_until = 1200 * MS;
-  while (sim.powered && !U.active && sim.us < 10000 * MS) poll();
-  expect("had the first call come at 1 ms, it would have waited the 1.2 s", U.active && sim.lvt_us > 1200 * MS && sim.lvt_us < 1700 * MS);
-  power_on();
-  sim.us = 1 * MS;
-  sim.usb_busy_until = 60000 * MS;
-  while (sim.powered && !U.active && sim.us < 10000 * MS) poll();
-  expect("and 3 s, no more, for a computer that never finishes", U.active && sim.lvt_us > 3000 * MS && sim.lvt_us < 3500 * MS);
-  sim.usb_busy_until = 0;
+  // Plugged into a computer as it starts: dipstick_poll() lets the computer set up USB first, for
+  // 3 s at most, counted from its first call whatever the millisecond count reads then. AetherVNA
+  // starts that count as its main loop begins, so on the unit the first call comes at 0 ms; the
+  // other counts here, two of them just before the 32-bit count wraps round, show that the wait
+  // does not depend on it. (Until V0.2 the time of the first call was kept as `now | 1`, with 0
+  // for "not noted yet": at an even count that is 1 ms in the future, the difference wrapped round
+  // to a huge number, and the unit did not wait at all.)
+  static const uint64_t first_ms[] = {0, 2, 777, 4294966796ull, 4294967295ull, 1};
+  for (unsigned i = 0; i < sizeof first_ms / sizeof first_ms[0]; i++) {
+    static const int busy_ms[3] = {0, 1200, 60000};   // no computer; one that takes 1.2 s; one that never finishes
+    uint64_t at = first_ms[i] * MS, took[3];
+    char b[240];
+    for (int k = 0; k < 3; k++) {
+      power_on();
+      sim.us = at;
+      sim.usb_busy_from = at; sim.usb_busy_until = at + busy_ms[k] * MS;
+      while (sim.powered && !U.active && sim.us < at + 10000 * MS) poll();
+      took[k] = U.active ? sim.lvt_us - at : 0;
+    }
+    snprintf(b, sizeof b, "first call at %llu ms: the screen starts %.2f s later with no computer, %.2f s with one busy on USB for 1.2 s, "
+             "and %.2f s, the 3 s limit, with one that never finishes", (unsigned long long)first_ms[i], took[0] / 1e6, took[1] / 1e6, took[2] / 1e6);
+    expect(b, took[0] > 0 && took[0] < 400 * MS && took[1] > 1200 * MS && took[1] < 1700 * MS && took[2] > 3000 * MS && took[2] < 3500 * MS);
+  }
+  sim.usb_busy_from = sim.usb_busy_until = 0;
 
   // The same computer, plugged in while the unit is running
   expect_view(V_CHECK, -1);

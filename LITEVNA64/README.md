@@ -233,6 +233,10 @@ unit, so at the first flash of a V0.2 file check these too:
    it has lifted, taps work.
 8. Rest a finger on the panel through a few sweeps in Antenna Check: the
    readings should be the same as with the hands off.
+9. Switched on with no USB cable, the DipStick screen comes up at once.
+   Switched on while plugged into a computer, the screen may stay blank for
+   up to 1.5 s first (3 s at the very most) while the computer sets up USB.
+   Note how long it is, and whether the computer then shows the serial port.
 
 ## Licence and credits
 
