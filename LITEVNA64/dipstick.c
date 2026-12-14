@@ -5,9 +5,10 @@
  * NanoVNA-H4 build uses. On the H4 they sit on top of NanoVNA-D. This board has
  * no NanoVNA-D port, so this file supplies the part of it that DipStick needs,
  * under the same names: sweeps, the one-port calibration, storage, the jog,
- * touch, the battery reading and the screen. It follows NANOVNA_F_V2/dipstick.c,
- * the NanoVNA-F V2 port. The hardware itself is driven by AetherVNA's open
- * firmware (aether/, reached through board.h).
+ * touch (those two in lv_input.c, included below), the battery reading and the
+ * screen. It follows NANOVNA_F_V2/dipstick.c, the NanoVNA-F V2 port. The
+ * hardware itself is driven by AetherVNA's open firmware (aether/, reached
+ * through board.h).
  *
  * The calibration maths (cal_collect, cal_done, the error terms) follows
  * NanoVNA-D's main.c, by DiSlord, from the original NanoVNA by edy555.
@@ -228,7 +229,7 @@ static void chThdSleepMilliseconds(int ms) { lv_sleep_ms((uint32_t)ms); }
 //------------------------------------------------------------------------------
 // Sweep and calibration
 //------------------------------------------------------------------------------
-static void input_poll(void);
+static void input_poll(void);               // in lv_input.c
 
 static freq_t getFrequency(int i) {
   int n = sweep_points > 1 ? sweep_points - 1 : 1;
@@ -431,62 +432,12 @@ static void lcd_set_rotation(uint8_t r) {
 static void lcd_bulk(int x, int y, int w, int h) { lv_blit_swapped(x, y, w, h, spi_buffer); }
 
 //------------------------------------------------------------------------------
-// The jog. Its push cannot be read on this board (AetherVNA's NOTES.md), so, as
-// in AetherVNA's own menus: a click left or right moves, holding right is the
-// push (select), holding left is the long push (back).
+// The jog and the touch panel: btn_check, btn_wait_release, touch_check and
+// input_poll, with what they keep between calls, are in lv_input.c
 //------------------------------------------------------------------------------
-#define KEY_DEBOUNCE_MS 20
-#define KEY_HOLD_MS     600
-static uint8_t key_wait_up;                 // a hold was acted on: nothing more until the jog is let go
-static uint8_t key_hold_left;               // that hold was to the left
+#include "lv_input.c"
 static int get_buttons(void) { return 0; }  // nothing counts as "still held": a hold is the push here, not a repeat
-
-static uint16_t btn_check(void) {
-  int k = lv_keys();
-  if (key_wait_up) { if (!k) key_wait_up = 0; return 0; }
-  if (!k) return 0;
-  lv_sleep_ms(KEY_DEBOUNCE_MS);
-  k = lv_keys();
-  if (!k) return 0;
-  for (uint32_t t0 = lv_ms(); lv_keys();) {
-    if (lv_ms() - t0 >= KEY_HOLD_MS) {
-      key_hold_left = (k & LV_KEY_LEFT) != 0;
-      key_wait_up = 1;
-      return EVT_BUTTON_SINGLE_CLICK;
-    }
-    lv_sleep_ms(5);
-  }
-  return (k & LV_KEY_RIGHT) ? EVT_UP : EVT_DOWN;
-}
-// After btn_check reported the push: was it the long one?
-static uint16_t btn_wait_release(void) { return key_hold_left ? EVT_BUTTON_DOWN_LONG : EVT_BUTTON_SINGLE_CLICK; }
-
-//------------------------------------------------------------------------------
-// Touch
-//------------------------------------------------------------------------------
-static int touch_down, touch_lx, touch_ly;  // last position, on the layout grid on its side
-
-static int touch_sample(void) {
-  int ra, rb;
-  if (!lv_touch_raw(&ra, &rb)) return 0;
-  float a = config.touch_swap ? rb : ra, b = config.touch_swap ? ra : rb;
-  touch_lx = (int)(config.touch_ax * a + config.touch_bx);
-  touch_ly = (int)(config.touch_ay * b + config.touch_by);
-  return 1;
-}
 static bool dt_console_waiting(void) { return false; }
-static int touch_check(void) {
-  int now = touch_sample();
-  if (now && !touch_down) {                 // two readings that agree, so a glitch is not a tap
-    int x = touch_lx, y = touch_ly;
-    chThdSleepMilliseconds(3);
-    if (!touch_sample() || abs(touch_lx - x) > 16 || abs(touch_ly - y) > 16) return EVT_TOUCH_NONE;
-    touch_down = 1;
-    return EVT_TOUCH_PRESSED;
-  }
-  if (!now && touch_down) { touch_down = 0; return EVT_TOUCH_RELEASED; }
-  return now ? EVT_TOUCH_DOWN : EVT_TOUCH_NONE;
-}
 // DipStick wants the position on the H4's landscape grid and turns it upright itself
 static void touch_position(int *x, int *y) {
   int lx = touch_lx, ly = touch_ly;
@@ -578,14 +529,6 @@ static void ui_enter_dfu(void) {
   // A restart with the jog pressed in would start the chip's own ROM loader instead (AetherVNA's NOTES.md)
   for (uint32_t t0 = lv_ms(); lv_ms() - t0 < 1500 || lv_keys();) lv_sleep_ms(10);
   lv_bootloader();
-}
-
-static void input_poll(void) {
-  int ra, rb;
-  int k = lv_keys();
-  if (key_wait_up) { if (!k) key_wait_up = 0; }
-  else if (k) operation_requested |= OP_LEVER;
-  if (lv_touch_raw(&ra, &rb)) operation_requested |= OP_TOUCH;
 }
 
 //------------------------------------------------------------------------------

@@ -199,6 +199,7 @@ says about a file and what it refuses, and the build ids `compile.sh` refuses.
 | `aether/` | AetherVNA's files, unchanged, from commit `552a04f` (GPL-3.0-or-later, see `aether/LICENSE`): `main.c` (start-up, clocks, watchdog, boot guard, main loop), `usb.c`, `vna.c` (signal sources, sampling), `lcd.c` (screen, touch controller), `gpio.c`, `font5x7.c` and headers |
 | `board.c`, `board.h` | The only code that touches AetherVNA's: one raw S11 reading at a frequency, the screen turned upright, jog, touch, battery, flash. It also supplies the two functions AetherVNA's main loop calls for its own screens, which is how DipStick gets to run |
 | `dipstick.c` | The NanoVNA-D names DipStick is written against (sweep, one-port calibration, storage, input), after `NANOVNA_F_V2/dipstick.c` |
+| `lv_input.c` | The jog and the touch panel: click, hold and tap, from the levels the board reports. Part of `dipstick.c`, which includes it; kept apart so the PC simulator runs the same code |
 | `console.c` | The USB console |
 | `lv_flash.py` | Says what a firmware file is, and sends it through Zeenko's bootloader |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
