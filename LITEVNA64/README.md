@@ -218,8 +218,15 @@ AetherVNA's own calibration, screens, SD card and console are left out; the
 linker drops what `vna.c` then no longer needs. To move to a newer AetherVNA,
 copy the same files over `aether/` and rebuild.
 
-Shared code changed for this port: eight lines in `vna_modules/dt_ui.c` (the
-About screen's version line, under `DT_LITEVNA`).
+Shared code changed for this port, under `DT_LITEVNA`, in `vna_modules/`:
+in `dt_ui.c` the About screen's version line, the Settings rows that read
+differently here (Screen, Touch calibration, Firmware update and the page
+it opens), the name of a "this band only" calibration, and what the screens
+do while a sweep of the band they name is not in yet or gave no reading; in
+`dt_screens.c` and `dt_screens.h` the words for those, the About credits and
+the "Not saved" text. One change in `dt_screens.c` is for every device: the
+lines Antenna Check and Tune Mode make from a reading are written with a
+length limit, and a band edge with no SWR to give reads HI.
 
 ## What to test first
 

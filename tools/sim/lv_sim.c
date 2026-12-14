@@ -2375,6 +2375,65 @@ static void t_no_reading(void)
   check_reading("20m, with readings working again", 14.2e6, 1.20);
 }
 
+// The row of an Antenna Check or Tune Mode screen: the value drawn right after this label
+static const char *row_value(const char *label)
+{
+  for (int i = 0; i + 1 < sim.n_txt; i++) if (!strcmp(sim.txt[i].s, label)) return sim.txt[i + 1].s;
+  return "";
+}
+
+static void t_long_lines(void)
+{
+  char b[240];
+  section("28. Figures too long for their line", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect("it starts in Antenna Check on 20m, calibrated", U.view == V_CHECK && dt_band == 5 && dt_cal_ok());
+  idle(1);
+  check_reading("20m", 14.2e6, 1.20);
+  // Figures too long for their line. The rows of Antenna Check and Tune Mode were built in 24
+  // bytes, with nothing to stop a longer line (build_check() and build_tune() in dt_screens.c).
+  // The readings that make such lines cannot be had from a part on PORT 1 at will, so they are
+  // put where the sweep leaves its own: a reflection a hundred-thousandth short of total, which
+  // is 5 megohms of R and of X, at every point, under the result of the sweep just made.
+  for (int i = 0; i < sweep_points; i++) { measured[0][i][0] = 0.99999f; measured[0][i][1] = 0.00001f; }
+  dt_render();
+  const char *z = row_value("Z AT TARGET");
+  snprintf(b, sizeof b, "Antenna Check with millions of ohms at the target: the Z AT TARGET row reads \"%s\", %d characters, whole and on the screen", z, (int)strlen(z));
+  expect(b, U.view == V_CHECK && strlen(z) >= 24 && strlen(z) <= 31 && strstr(z, " + j") && z[strlen(z) - 1] == '\x7f' && M.t_r > 1e6f && M.t_x > 1e6f && !sim.txt_bad);
+  // Past total reflection an SWR is infinite. On the unit's processor that became the largest
+  // 32-bit number, 11 characters for each band edge
+  expect("and with no SWR to give at either band edge, the BAND EDGES row says HI for both", !strcmp(row_value("BAND EDGES"), "HI  \x80  HI"));
+  idle(1);
+  check_reading("20m, the sweep after that", 14.2e6, 1.20);
+
+  // Tune Mode: |Z|, phase and Q. 9.95 - j99.47 ohm is SWR 25, a reading the screen shows in full,
+  // and makes the longest line a real reading can: 24 characters, one more than there was room for
+  tap_key("MENU"); tap_text("Tune Mode"); expect_view(V_TUNE, -1);
+  idle(1);
+  expect("Tune Mode on the dip reads 1.20", U.tune_have && fabs(U.tune_swr - 1.20) < 0.03);
+  U.tune_swr = 25.0f; U.tune_r = 9.95f; U.tune_x = -99.47f;
+  dt_render();
+  z = row_value("|Z|  PHASE  Q");
+  snprintf(b, sizeof b, "Tune Mode at 9.95 - j99.47 ohm: the |Z| PHASE Q row reads \"%s\", %d characters", z, (int)strlen(z));
+  expect(b, !strcmp(z, "100.0 \x7f  \x81" "84.3\x82  Q 10.00") && strlen(z) == 24 && !sim.txt_bad);
+  expect("and the IMPEDANCE row 9.9 or 10.0 - j99.5 ohm", strstr(row_value("IMPEDANCE"), " \x81 j99.5 \x7f") != NULL);
+  // The same with figures no reading gives but nothing rules out: tenths of an ohm past what 32
+  // bits hold. dt_fmt_fixed() shows such a number as the largest there is, 4294967295 tenths, on
+  // every processor. (Converted without that rule the result is undefined in C: the units'
+  // processors give the same, a PC gives something else.)
+  U.tune_swr = 40.0f; U.tune_r = -3.0e9f; U.tune_x = -4.0e9f;
+  dt_render();
+  z = row_value("IMPEDANCE");
+  snprintf(b, sizeof b, "with R and X of thousands of megohms the IMPEDANCE row shows each as the largest number there is: \"%s\"", z);
+  expect(b, !strcmp(z, "-429496729.5 \x81 j429496729.5 \x7f"));
+  // (No reading makes a line longer than these: the limit the lines are written with is never reached)
+  expect("that row, the |Z| PHASE Q row and the SERIES C row are each within the 31 characters their buffer holds, and on the screen",
+         strlen(z) <= 31 && strlen(row_value("|Z|  PHASE  Q")) <= 31 && strlen(row_value("SERIES C")) <= 31 && !sim.txt_bad);
+  idle(1);
+  expect("the next reading puts Tune Mode right again", U.tune_have && fabs(U.tune_swr - 1.20) < 0.03);
+  hold_left(); expect_view(V_MENU, M_TUNE);
+}
+
 int main(int argc, char **argv)
 {
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2415,8 +2474,9 @@ int main(int argc, char **argv)
   t_belongs();
   t_no_band();
   t_no_reading();
+  t_long_lines();
 
-  printf("28. Over the whole run\n");
+  printf("29. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);
