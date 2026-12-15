@@ -742,6 +742,9 @@ static void start(void) {
   dt_apply_rotation();                      // the power-on screen too is drawn the way up that was saved
   centred(220, "DipStick", C_ACCENT, 3);
   centred(260, "LiteVNA 64", C_MUTED, 1);
+#ifdef DT_EDITION
+  centred(278, DT_EDITION, C_TEXT, 1);
+#endif
   if (hw & LV_NO_SYNTH) {                   // carry on: the screens can still be tried
     centred(300, "Signal source does not answer", C_BAD, 1);
     lv_sleep_ms(3000);

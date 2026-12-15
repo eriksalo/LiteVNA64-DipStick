@@ -1377,6 +1377,38 @@ static void g_home_sheet(void)
   }
   g_off_on();
 }
+// The edition's name on the power-on and About screens, with everyone's credit still there
+static void g_edition(void)
+{
+  g_off_on();
+  expect("the power-on screen says DipStick, LiteVNA 64 and the edition's name",
+         port_said("DipStick") && port_said("LiteVNA 64") && port_said(DT_EDITION));
+  shot_latch("edition_power_on");
+  fprintf(gk.list, "home\tedition_power_on\tSwitch on: the first thing on the screen\n");
+  if (U.view != V_MENU) tap_key("MENU");
+  tap_text("Settings"); tap_text("About"); expect_view(V_ABOUT, -1);
+  expect("About names the edition, says it is unofficial, and still names DipStick and Dude Tested",
+         says(DT_EDITION " (unofficial)") && says("DipStick") && says("by Dude Tested"));
+  expect("and the licence, AetherVNA, DiSlord, edy555 and the fonts",
+         says("Free and open source (GPL). This port runs on AetherVNA's hardware layer (the AetherSDR project); "
+              "DipStick was built on NanoVNA-D by DiSlord, from the original NanoVNA by edy555.") &&
+         says("Text: Atkinson Hyperlegible, Braille Institute (SIL OFL). Presets: ideas from NanoAnalyzer by pcpackrat."));
+  int no_glyph = 0;                          // (some of the fonts hold only the letters they were made for)
+  for (int i = 0; i < sim.n_txt; i++) {
+    const dt_font_t *f = sim_txt_font[i];
+    for (const char *p = sim.txt[i].s; *p; p++) {
+      uint8_t c = (uint8_t)*p;
+      no_glyph += c < f->first || c > f->last || (c != ' ' && !f->g[c - f->first].adv);
+    }
+  }
+  expect("every letter on the page is in its font", no_glyph == 0);
+  int caption_y = 0;
+  for (int i = 0; i < sim.n_txt; i++) if (!strcmp(sim.txt[i].s, "Buy me a coffee")) caption_y = sim.txt[i].y;
+  expect("and the line under the codes is above the keys", caption_y > 0 && caption_y + dt_font_small.height <= DT_KEYS_Y);
+  shot("edition_about");
+  fprintf(gk.list, "home\tedition_about\tMain menu > Settings > About\n");
+  g_off_on();
+}
 // The main menu of a unit with a calibration of its own. Made last: the calibration stays in flash
 // until the next section starts.
 static void g_home_calibrated(void)
@@ -1814,6 +1846,7 @@ static int t_guide(int argc, char **argv)
   g_tune_outcomes();
   g_stops_sheet();
   g_most_points();
+  g_edition();
   g_home_calibrated();
   if (gk.list != stderr && fclose(gk.list)) { printf("  FAIL can't finish out_lv/guide_sheets.txt\n"); sim.fails++; }
   static const int limit[3] = {150, 1200, 2020};

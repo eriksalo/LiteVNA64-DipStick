@@ -9,6 +9,12 @@
 #include "dt_guide.h"
 #endif
 
+// The name of this fork's build with the Antenna Guide, on the power-on and About screens. It stands
+// beside DipStick's name and its authors', never in place of them
+#if defined(DT_LITEVNA) && defined(DT_GUIDE)
+#define DT_EDITION "Erik's Guided Edition"
+#endif
+
 typedef struct {
   const char *name;
   dt_color_t bg, panel, text, strong, muted, para, border, rule, accent, accent_text,

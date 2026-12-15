@@ -137,5 +137,7 @@ banner_usb bc18f6a5438d871a
 banner_battery fe5feed446be4af4
 banner_calibration_old 363a647ce95c7c31
 help_guide c29477b38c2cba1f
+edition_power_on 805c3cd8473af57d
+edition_about b2250e378b5baed2
 menu_calibrated 3c905d5c617bcce9
 menu_calibrated_guide_row 41743f80ddabc667

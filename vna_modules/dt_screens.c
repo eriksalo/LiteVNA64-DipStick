@@ -859,6 +859,12 @@ static void build_about(const dt_model_t *m) {
 #endif
   int y = 120;
   dt_hline(0, y, DT_W, 1, T->border);
+#ifdef DT_EDITION
+  // Whose build this is. The authors' names and the licence stay below it: GPL v3, section 5
+  y += 6;
+  dt_text(18, y, &dt_font_body, T->accent_text, DT_LEFT, DT_EDITION " (unofficial)");
+  y += 10;
+#endif
   y += 10;
   y += wrap(18, y, DT_W - 36, &dt_font_body, T->para,
 #if defined(DT_FV3)
