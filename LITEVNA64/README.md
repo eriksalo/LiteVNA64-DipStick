@@ -45,9 +45,18 @@ This port drives exactly the same pins, so the same limit applies.
 ## What works differently from the H4
 
 - **The jog has two directions only.** Pressing it in cannot be read on this
-  board (AetherVNA's notes). So, as in AetherVNA's own menus: a click left or
-  right moves, **holding right for half a second selects**, **holding left
-  goes back**. Holding does not repeat. Everything is also on the touch screen.
+  board (AetherVNA's notes). So: a click left or right moves. To select,
+  **hold it right until the keys along the bottom turn into a bar that says
+  LET GO** (0.6 s), **then let go**. To go back, hold it left the same way.
+  A hold is acted on only when the jog has been let go: a fault with the jog
+  held would restart the unit into its ROM loader (see *Install*). LET GO
+  waits 2 s; a jog still held after that does nothing, and neither does
+  letting go of it then. The same goes for the touch screen: a tap is not
+  taken while the jog is held, only once it has been let go, if the finger
+  is still there. (Sweeps carry on behind a jog that stays held, and the
+  picture follows them; the band last picked with the arrows is saved only
+  after the jog has been let go.) Holding does not repeat. Everything is
+  also on the touch screen.
 - **Touch works from the first start** with the touch map AetherVNA measured
   on its unit. If taps land off, run Settings > Touch calibration.
 - **Which way up:** the first start puts the top of the picture at what is
@@ -209,7 +218,7 @@ says about a file and what it refuses, and the build ids `compile.sh` refuses.
 | `aether/` | AetherVNA's files, unchanged, from commit `552a04f` (GPL-3.0-or-later, see `aether/LICENSE`): `main.c` (start-up, clocks, watchdog, boot guard, main loop), `usb.c`, `vna.c` (signal sources, sampling), `lcd.c` (screen, touch controller), `gpio.c`, `font5x7.c` and headers |
 | `board.c`, `board.h` | The only code that touches AetherVNA's: one raw S11 reading at a frequency, the screen turned upright, jog, touch, battery, flash. It also supplies the two functions AetherVNA's main loop calls for its own screens, which is how DipStick gets to run |
 | `dipstick.c` | The NanoVNA-D names DipStick is written against (sweep, one-port calibration, storage, input), after `NANOVNA_F_V2/dipstick.c` |
-| `lv_input.c` | The jog and the touch panel: click, hold and tap, from the levels the board reports. Part of `dipstick.c`, which includes it; kept apart so the PC simulator runs the same code |
+| `lv_input.c` | The jog and the touch panel: click, hold and tap, from the levels the board reports, and the wait for the jog to be let go before a hold is acted on. Part of `dipstick.c`, which includes it; kept apart so the PC simulator runs the same code |
 | `console.c` | The USB console |
 | `lv_flash.py` | Says what a firmware file is, and sends it through Zeenko's bootloader |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
@@ -221,18 +230,22 @@ copy the same files over `aether/` and rebuild.
 Shared code changed for this port, under `DT_LITEVNA`, in `vna_modules/`:
 in `dt_ui.c` the About screen's version line, the Settings rows that read
 differently here (Screen, Touch calibration, Firmware update and the page
-it opens), the name of a "this band only" calibration, and what the screens
-do while a sweep of the band they name is not in yet or gave no reading; in
-`dt_screens.c` and `dt_screens.h` the words for those, the About credits and
-the "Not saved" text. One change in `dt_screens.c` is for every device: the
-lines Antenna Check and Tune Mode make from a reading are written with a
-length limit, and a band edge with no SWR to give reads HI.
+it opens), the name of a "this band only" calibration, what the screens
+do while a sweep of the band they name is not in yet or gave no reading,
+that the band picked with the arrows is not saved while the jog is held,
+and that Settings > Touch calibration does not write the settings a second
+time when it returns; in `dt_screens.c` and `dt_screens.h` the words for
+those, the About credits and the "Not saved" text. One change in
+`dt_screens.c` is for every device: the lines Antenna Check and Tune Mode
+make from a reading are written with a length limit, and a band edge with
+no SWR to give reads HI.
 
 ## What to test first
 
 1. It starts and shows the main menu the right way up, colours right (yellow
    on black), text not mirrored.
-2. Touch lands where you tap; the jog moves, holds select and go back.
+2. Touch lands where you tap; a click of the jog moves, and a hold selects
+   or goes back once the jog is let go (items 14 to 17).
 3. Calibrate HF (OPEN, SHORT, LOAD), then Antenna Check on a known antenna or
    a 50 ohm load (SWR close to 1.0) and an open port (SWR off the scale).
 4. The same on VHF/UHF, where the second pair of signal sources takes over
@@ -262,6 +275,40 @@ unit, so at the first flash of a V0.2 file check these too:
 12. Settings > Firmware update opens a page of text; BACK returns, and the
     unit does not restart.
 13. With Settings > Screen turned, the power-on screen is turned too.
+
+The jog's hold and the words that go with it are new after that, and have
+likewise run only in the simulator:
+
+14. On the main menu, hold the jog right. After a good half second the keys
+    along the bottom turn into one bar that says LET GO, in the colour of
+    the highlighted key (yellow with black letters in the DT theme), and
+    nothing else changes for as long as you hold. Let go while it shows: the
+    highlighted row opens. Hold left the same way: it goes back. Try it in
+    Antenna Check while it sweeps (MODE steps, after you let go) and on a
+    calibration step (the measurement begins after you let go). Look at the
+    bar in each theme. In Multi-band Scan the bar can take several seconds
+    to come up: the jog is not read while a scan runs, as before.
+15. Hold the jog right and keep it there for five seconds. LET GO shows for
+    about two seconds, then the keys come back and nothing has opened. Let
+    go: still nothing. The next click moves as usual. The same to the left.
+16. Hold the jog past LET GO again, keep holding, and tap a row with the
+    other hand: nothing opens. Lift the finger, let go of the jog, tap the
+    row: it opens. Once more, but this time let go of the jog while the
+    finger is still on the row: the row opens then. In Antenna Check, tap an
+    arrow for another band, hold the jog at once for ten seconds, let go,
+    wait for one more sweep, and switch off and on: it starts on that band.
+    In Settings > Touch calibration, push the jog while the finger is still
+    on the third cross: taps land as they did before. Then run it again
+    with the jog left alone: it is taken, and still there after off and on.
+17. Short clicks, one after another: each moves one row, and LET GO never
+    flashes up. Then hold steadily for about half a second, several times:
+    the highlight must never move before LET GO shows. (A jog that loses
+    contact under a steady hold would read as a click, and the hold that
+    follows would then select the wrong row. Say so if you see it.)
+
+Do not try switching on with the jog held to one side: on this board that
+starts the ROM loader, not DipStick (blank screen; switch off, unplug USB
+and switch on with the hands off the jog, and send nothing to that loader).
 
 ## Licence and credits
 

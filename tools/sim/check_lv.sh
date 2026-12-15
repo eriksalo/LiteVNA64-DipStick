@@ -4,12 +4,15 @@
 # and the three dt_sim builds (H4, V2_2, F_V2), all with the address and
 # undefined-behaviour sanitizers, as CI does. The LiteVNA script runs twice,
 # the second time with a few presses added to one section, to show that its
-# sections do not depend on one another. Linux or WSL with gcc. From anywhere:
+# sections do not depend on one another. Then 40,000 made-up sequences of
+# presses and taps are held to the rules of holding the jog, in a build
+# without the sanitizers (with them that would take minutes), and 2,000
+# others in the build with them. Linux or WSL with gcc. From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
 # A simulator that is still running after two minutes is stopped and counted
-# as failed (each takes a few seconds).
+# as failed (each takes a few seconds, the made-up presses half a minute).
 # The LiteVNA simulator's compiler flags are written here and nowhere else.
 #
 # After a change that is meant to change a screen: look at the pictures in
@@ -82,6 +85,20 @@ if grep -a -q "ALL PASSED" out_lv/log/lv_sim.log 2> /dev/null && grep -a -q "ALL
     diff <(later lv_sim) <(later lv_sim_disturbed) | cut -c1-300 | head -n 20
   fi
 fi
+
+# Made-up presses (lv_sim.c, t_fuzz): 20,000 sequences of jog levels and 20,000 with taps among
+# them, from fixed seeds, in a build of the same sources without the sanitizers; then 1,000 of each
+# from other seeds in the build with them
+SAN_ON=$SAN
+SAN="-O2 -w"
+# shellcheck disable=SC2086
+build "LiteVNA 64 without the sanitizers" lv_sim_fast $LV_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+SAN=$SAN_ON
+LOG=lv_sim_fuzz
+run "LiteVNA 64, 40000 made-up sequences of presses" lv_sim_fast --fuzz 20000
+LOG=lv_sim_fuzz_sanitized
+run "LiteVNA 64, 2000 more with the sanitizers" lv_sim --fuzz 1000 --salt 1
+LOG=
 
 build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
 run "H4" dt_sim --check h4_golden.txt

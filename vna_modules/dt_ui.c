@@ -983,7 +983,11 @@ bool dt_ui_draw(uint16_t redraw) {
     if (U.view == V_CHECK || U.view == V_CHART) U.dirty = true;
     // Save the band picked with the arrows once it has stayed for 5 s, so
     // stepping through several bands is one flash write, not one per press
-    if (U.band_save && dt_band >= 0 && chVTGetSystemTimeX() - U.band_time >= MS2ST(5000)) {
+    if (U.band_save && dt_band >= 0 && chVTGetSystemTimeX() - U.band_time >= MS2ST(5000)
+#ifdef DT_LITEVNA
+        && key_is_up()                   // not while the jog is held: no flash write is begun then. It waits for a later sweep
+#endif
+        ) {
       U.band_save = 0;
       if (DT_BAND_NUM != dt_band + 1) { DT_SET_BAND(dt_band + 1); dt_save_config(); }
     }
@@ -1823,7 +1827,13 @@ static void dt_select(void) {
                      break;
       case S_SCREEN: DT_CFG_FLAGS ^= DT_FLAG_ROT_ALT; dt_apply_rotation(); break;
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
+#ifdef DT_LITEVNA
+      // The port has saved the new touch map itself, or left all as it was (the jog). No second
+      // write to flash here: this one would be made even with the jog held.
+      case S_TOUCH:  dt_touch_calibrate(); U.dirty = true; return;
+#else
       case S_TOUCH:  dt_touch_calibrate(); break;
+#endif
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
       case S_ITU: {
         int r = dt_itu >= DT_ITU_R3 ? DT_ITU_R1 : dt_itu + 1;

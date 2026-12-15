@@ -554,7 +554,8 @@ static void ui_touch_cal_exec(void) {
     // the reading that changed more between the first and third is the long axis's
     int cx = abs(raw[2][1] - raw[0][1]) > abs(raw[2][0] - raw[0][0]) ? 1 : 0, cy = !cx;
     int dx = raw[2][cx] - raw[0][cx], dy = raw[1][cy] - raw[0][cy];
-    if (abs(dx) > 400 && abs(dy) > 400) {
+    // (Not with the jog held: nothing is written to flash then, and the jog leaves the map as it was)
+    if (abs(dx) > 400 && abs(dy) > 400 && key_is_up()) {
       config.touch_swap = (uint8_t)cx;
       config.touch_ax = (float)(gx[2] - gx[0]) / (float)dx; config.touch_bx = (float)gx[0] - config.touch_ax * (float)raw[0][cx];
       config.touch_ay = (float)(gy[1] - gy[0]) / (float)dy; config.touch_by = (float)gy[0] - config.touch_ay * (float)raw[0][cy];
@@ -589,6 +590,18 @@ void dt_ui_start(void);
 void dt_ui_enter(void);
 #include "../vna_modules/dt_analyzer.c"
 #include "../vna_modules/dt_ui.c"
+
+// The cue lv_input.c asks for when a hold has lasted long enough: the row of keys becomes one bar
+// that says LET GO, in the colours the theme gives its main key. It is drawn straight onto the
+// panel, not by DipStick's own drawing, and the redraw asked for here takes it away again: that
+// one comes when the hold has been acted on, or given up because the jog was not let go.
+static void key_cue(void) {
+  static const char say[] = "LET GO";
+  const dt_theme_t *t = &dt_themes[DT_THEME_IDX];
+  lv_fill(0, DT_KEYS_Y, LV_W, DT_KEYS_H, t->accent);
+  lv_text((LV_W - lv_text_width(say, 2)) / 2, DT_KEYS_Y + (DT_KEYS_H - 14) / 2, say, t->on_accent, t->accent, 2);
+  dt_ui_redraw();
+}
 
 //------------------------------------------------------------------------------
 static uint8_t state;                       // 0 not started, 1 running, 2 stopped on a fault
@@ -688,6 +701,7 @@ static void start(void) {
   redraw_request = REDRAW_ALL;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
   touch_settle();                           // a finger on the panel as the unit is switched on is not a tap
+  key_settle();                             // nor is a jog held then a press
   state = 1;
 }
 
