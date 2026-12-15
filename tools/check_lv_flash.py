@@ -28,9 +28,13 @@ ON_WINDOWS = os.name == "nt"
 BOOT_PORT = "COM91" if ON_WINDOWS else "/dev/ttyACM91"     # stands for Zeenko's bootloader
 ROM_PORT = "COM92" if ON_WINDOWS else "/dev/ttyACM92"      # stands for the processor's ROM loader
 PLAIN_PORT = "COM93" if ON_WINDOWS else "/dev/ttyS93"      # a port that is not a USB device
-PORTS = [[BOOT_PORT, 0x0483, 0x5740, "stand-in bootloader"],
+RUNNING_PORT = "COM94" if ON_WINDOWS else "/dev/ttyACM94"  # stands for the unit running its firmware
+OTHER_PORT = "COM95" if ON_WINDOWS else "/dev/ttyACM95"    # some other USB serial device
+PORTS = [[BOOT_PORT, 0x04B4, 0x0008, "stand-in bootloader"],
          [ROM_PORT, 0x2E3C, 0xDF11, "stand-in ROM loader"],
-         [PLAIN_PORT, None, None, "stand-in plain port"]]
+         [PLAIN_PORT, None, None, "stand-in plain port"],
+         [RUNNING_PORT, 0x1209, 0x0001, "stand-in running firmware"],
+         [OTHER_PORT, 0x1A86, 0x55D3, "stand-in other device"]]
 IN_BOOTLOADER = "020140ff00"         # registers 0xf0-0xf4; firmware major 0xff means bootloader
 FIRMWARE_RUNNING = "0201400102"
 ASK_IDENTITY = bytes(8) + bytes.fromhex("10f010f110f210f310f4")
@@ -280,7 +284,7 @@ class Ports(FlasherCase):
     def test_list_shows_device_ids_and_description(self) -> None:
         code, said = self.run_flasher("--list", modules=self.modules)
         self.assertEqual(code, 0, said)
-        for device, ids, description in ((BOOT_PORT, "0483:5740", "stand-in bootloader"),
+        for device, ids, description in ((BOOT_PORT, "04b4:0008", "stand-in bootloader"),
                                          (ROM_PORT, "2e3c:df11", "stand-in ROM loader"),
                                          (PLAIN_PORT, "-", "stand-in plain port")):
             self.assertRegex(said, rf"(?m)^{device} +{ids} +{description}$")
@@ -324,7 +328,7 @@ class Ports(FlasherCase):
         self.assertEqual(code, 0, said)
         self.assertEqual(self.port_log()[0], f"open {BOOT_PORT}")
         self.assertEqual(self.sent(), wire_bytes(path.read_bytes()))
-        self.assertLess(said.index(f"port {BOOT_PORT}: VID:PID 0483:5740"), said.index("written "))
+        self.assertLess(said.index(f"port {BOOT_PORT}: VID:PID 04b4:0008"), said.index("written "))
         self.assertLess(said.index("kind     firmware"), said.index(f"port {BOOT_PORT}"))
 
     def test_dry_run_and_info_only_ask_who_is_there(self) -> None:
@@ -332,10 +336,28 @@ class Ports(FlasherCase):
         for action in (["flash", "--dry-run", "--file", path], ["info"]):
             with self.subTest(action=action[0]):
                 self.log.unlink(missing_ok=True)
-                code, said = self.run_flasher(*action, "--port", PLAIN_PORT, modules=self.modules)
+                code, said = self.run_flasher(*action, "--port", BOOT_PORT, modules=self.modules)
                 self.assertEqual(code, 0, said)
-                self.assertIn(f"port {PLAIN_PORT}: VID:PID not known", said)
+                self.assertIn(f"port {BOOT_PORT}: VID:PID 04b4:0008", said)
                 self.assertEqual(self.sent(), ASK_IDENTITY)
+
+    def test_a_port_that_is_not_the_bootloaders_is_opened_only_when_forced(self) -> None:
+        path = self.put(firmware_image())
+        for device, ids in ((PLAIN_PORT, "not known"), (OTHER_PORT, "1a86:55d3"), (RUNNING_PORT, "1209:0001")):
+            for action in (["flash", "--file", path], ["flash", "--dry-run", "--file", path], ["info"]):
+                with self.subTest(device=device, action=action[:2]):
+                    self.log.unlink(missing_ok=True)
+                    code, said = self.run_flasher(*action, "--port", device, modules=self.modules)
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(f"port {device}: VID:PID {ids}", said)
+                    self.assertIn("Nothing sent", said)
+                    self.assertEqual(self.port_log(), [])
+        code, said = self.run_flasher("info", "--port", RUNNING_PORT, modules=self.modules)
+        self.assertIn("is the unit running its firmware, not the bootloader (04b4:0008)", said)
+        code, said = self.run_flasher("info", "--port", PLAIN_PORT, "--force-port", modules=self.modules)
+        self.assertEqual(code, 0, said)
+        self.assertIn("warning: using a port that is not the bootloader's 04b4:0008", said)
+        self.assertEqual(self.sent(), ASK_IDENTITY)
 
     def test_nothing_is_written_to_running_firmware(self) -> None:
         code, said = self.run_flasher("flash", "--port", BOOT_PORT, "--file", self.put(firmware_image()),

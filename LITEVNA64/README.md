@@ -112,6 +112,11 @@ not work on the test unit: read *Going back to the stock firmware* first.
    file whose checksum is wrong, the eraser (unless `--allow-eraser` is
    given) and any file it cannot name, stock firmware included (unless
    `--allow-unknown` is given). It opens only a port that `--list` shows.
+   On the test unit the bootloader showed as VID:PID `04b4:0008` and the
+   running firmware as `1209:0001`. `flash` and `info` open only a port
+   with the bootloader's id, and say so when given another; `--force-port`
+   overrides that, for a unit whose bootloader shows a different id. A port
+   that shows `2e3c:df11` is the processor's ROM loader and is never opened.
    Any other tool that speaks the NanoVNA V2 update protocol should do as well.
 4. The unit restarts by itself into DipStick.
 

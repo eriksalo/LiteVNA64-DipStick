@@ -13,7 +13,8 @@ The bootloader itself (0x08000000-0x08003FFF) is never written: images start at 
 
 check says what a file is (build, kind, size, CRC32, SHA-256) and needs neither a unit nor
 pyserial. flash says the same before it sends anything, and refuses the eraser and files it
-does not know unless told otherwise.
+does not know unless told otherwise. info and flash open only a port that shows the
+bootloader's USB id (04b4:0008), unless --force-port is given, and never the ROM loader's.
 """
 from __future__ import annotations
 
@@ -40,7 +41,8 @@ REG_NAMES = {0xF0: "device variant", 0xF1: "protocol version", 0xF2: "hardware r
              0xF3: "firmware major", 0xF4: "firmware minor"}
 
 ROM_LOADER_VID_PID = "2e3c:df11"     # the processor's own ROM loader: nothing is ever sent to it
-BOOTLOADER_VID_PID = ""              # Zeenko's bootloader as --list shows it; empty until it has been recorded
+BOOTLOADER_VID_PID = "04b4:0008"     # Zeenko's bootloader as --list shows it (recorded from one unit; the NanoVNA V2 id)
+FIRMWARE_VID_PID = "1209:0001"       # the unit running DipStick or AetherVNA: its console, not a port to send a file to
 
 # The line the console's `version` command prints, as it lies inside every image: build and build id.
 TAG = re.compile(rb"DipStick for LiteVNA 64 ([\w.+-]{1,11}) ([\w.+-]{1,40}) \(hardware layer: AetherVNA\)")
@@ -335,6 +337,9 @@ def check_port(device: str, vid_pid: str, force: bool) -> None:
         raise RuntimeError(f"{vid_pid} is the processor's own ROM loader, not Zeenko's bootloader: nothing is sent to it. "
                            "Switch off, unplug USB, switch on")
     if BOOTLOADER_VID_PID and vid_pid != BOOTLOADER_VID_PID.lower():
+        if vid_pid == FIRMWARE_VID_PID and not force:
+            raise RuntimeError(f"{vid_pid} is the unit running its firmware, not the bootloader "
+                               f"({BOOTLOADER_VID_PID.lower()}). Nothing sent. Switch off, then on with the jog pressed in")
         if not force:
             raise RuntimeError(f"the bootloader is {BOOTLOADER_VID_PID.lower()} and this port is not. Nothing sent. "
                                "To use it all the same, add --force-port")
