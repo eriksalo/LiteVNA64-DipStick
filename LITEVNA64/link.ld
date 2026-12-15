@@ -12,9 +12,17 @@ SECTIONS
 {
   .text : {
     KEEP(*(.vectors))
-    *(.text*) *(.rodata*)
+    *(.text*)
+    _existing_code_end = .;
+    *(.guide_text*)                    /* the Antenna Guide's code (GD_FN in vna_modules/dt_guide.h) */
+    _guide_code_end = .;
+    *(.rodata*)
+    _guide_tables = .;
+    *(.guide_rodata*)                  /* its tables (GD_RO) */
+    _guide_tables_end = .;
     . = ALIGN(4);
   } > flash
+  ASSERT(_existing_code_end <= 0x08020000, "the code from before the Antenna Guide no longer ends below 0x08020000")
   .ARM.exidx : { *(.ARM.exidx* .gnu.linkonce.armexidx.*) . = ALIGN(4); } > flash
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > ram AT > flash

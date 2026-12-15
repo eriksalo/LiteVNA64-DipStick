@@ -227,6 +227,13 @@ class Identity(FlasherCase):
                 self.assertEqual(code, 2, said)
                 self.assertIn("unrecognized arguments", said)
 
+    def test_firmware_with_and_without_the_guide_is_firmware(self) -> None:
+        """compile.sh says in the kind whether the Antenna Guide is in the image; -fw is from before there was one."""
+        for build_id in ("0A1B2C3-guide", "0A1B2C3-noguide", "0A1B2C3-fw", "0A1B2C3-dirty-guide", "nogit-noguide"):
+            said = self.assert_kind(firmware_image(build_id), "firmware", passes=True)
+            self.assertIn(f"tag      V0.2-t {build_id}\n", said)
+            self.assertIn(f"and under it: build {build_id}\n", said)
+
     def test_dirty_and_nogit_builds_are_marked(self) -> None:
         self.assertIn("warning: built from sources with changes", self.assert_kind(firmware_image("0A1B2C3-dirty-fw"), "firmware", passes=True))
         self.assertIn("warning: built without git", self.assert_kind(firmware_image("nogit-fw"), "firmware", passes=True))
@@ -458,7 +465,7 @@ class Ports(FlasherCase):
 class CompileIds(unittest.TestCase):
     def refused(self, *args: str, **settings: str) -> str:
         """compile.sh must stop with code 2 before it compiles; the compiler named here does not exist."""
-        env = {name: value for name, value in os.environ.items() if name not in ("VERSION", "BUILD_ID")}
+        env = {name: value for name, value in os.environ.items() if name not in ("VERSION", "BUILD_ID", "GUIDE")}
         env.update(settings, CROSS="no-such-compiler-")
         done = subprocess.run(["sh", "compile.sh", *args], cwd=REPO / "LITEVNA64", env=env, capture_output=True,
                               text=True, timeout=60, check=False)
@@ -466,16 +473,31 @@ class CompileIds(unittest.TestCase):
         return done.stderr
 
     def test_forced_id_must_end_in_the_kind_being_built(self) -> None:
-        self.assertIn("must end in -eraser", self.refused("eraser", BUILD_ID="REF1234-fw"))
-        self.assertIn("must end in -info", self.refused("info", BUILD_ID="REF1234-fw"))
-        self.assertIn("must end in -fw", self.refused(BUILD_ID="REF1234-eraser"))
-        self.assertIn("must end in -fw", self.refused(BUILD_ID="REF1234"))
+        self.assertIn("must end in -eraser", self.refused("eraser", BUILD_ID="REF1234-guide"))
+        self.assertIn("must end in -info", self.refused("info", BUILD_ID="REF1234-guide"))
+        self.assertIn("must end in -guide", self.refused(BUILD_ID="REF1234-eraser"))
+        self.assertIn("must end in -guide", self.refused(BUILD_ID="REF1234"))
+
+    def test_the_firmware_kind_says_whether_the_guide_is_in_it(self) -> None:
+        self.assertIn("must end in -guide", self.refused(BUILD_ID="REF1234-noguide"))
+        self.assertIn("must end in -guide", self.refused(GUIDE="1", BUILD_ID="REF1234-noguide"))
+        self.assertIn("must end in -noguide", self.refused(GUIDE="0", BUILD_ID="REF1234-guide"))
+        # -fw was the firmware's kind before there was a guide: lv_flash.py still knows such files, nothing builds them
+        self.assertIn("must end in -guide", self.refused(BUILD_ID="REF1234-fw"))
+        self.assertIn("must end in -noguide", self.refused(GUIDE="0", BUILD_ID="REF1234-fw"))
+        # the eraser and the info image have no guide either way
+        self.assertIn("must end in -eraser", self.refused("eraser", GUIDE="0", BUILD_ID="REF1234-noguide"))
+        self.assertIn("must end in -info", self.refused("info", GUIDE="1", BUILD_ID="REF1234-guide"))
+
+    def test_guide_takes_0_or_1(self) -> None:
+        for value in ("2", "yes", "01", "-1"):
+            self.assertIn(f"GUIDE is '{value}'", self.refused(GUIDE=value, BUILD_ID="REF1234-guide"))
 
     def test_bad_names_are_refused(self) -> None:
         self.assertIn("is not a kind of image", self.refused("bogus"))
-        self.assertIn("longer than 11 characters", self.refused(VERSION="V0.2-toolong", BUILD_ID="REF1234-fw"))
-        self.assertIn("longer than 40 characters", self.refused(BUILD_ID="X" * 38 + "-fw"))
-        self.assertIn("letters, digits and", self.refused(BUILD_ID="REF 1234-fw"))
+        self.assertIn("longer than 11 characters", self.refused(VERSION="V0.2-toolong", BUILD_ID="REF1234-guide"))
+        self.assertIn("longer than 40 characters", self.refused(BUILD_ID="X" * 35 + "-guide"))
+        self.assertIn("letters, digits and", self.refused(BUILD_ID="REF 1234-guide"))
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "no POSIX sh or no git on the path")
@@ -504,10 +526,10 @@ class CompileInACopy(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return done.stdout
 
-    def compile(self, build_id: str) -> tuple[int, str]:
+    def compile(self, build_id: str, guide: str = "1") -> tuple[int, str]:
         """Code 2 is a refusal. Past the refusals the build stops at the compiler, which does not exist."""
         env = {name: value for name, value in os.environ.items() if name != "VERSION"}
-        env.update(BUILD_ID=build_id, CROSS="no-such-compiler-")
+        env.update(BUILD_ID=build_id, GUIDE=guide, CROSS="no-such-compiler-")
         done = subprocess.run(["sh", "compile.sh"], cwd=self.port, env=env, capture_output=True, text=True, timeout=60,
                               check=False)
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -515,29 +537,39 @@ class CompileInACopy(unittest.TestCase):
 
     def test_a_forced_id_cannot_name_another_commit_or_hide_changes(self) -> None:
         other = ("1" if self.commit[0] != "1" else "2") + self.commit[1:]
-        for build_id in (f"{self.commit}-fw", f"{self.commit.lower()}-fw", "REF1234-fw"):
+        for build_id in (f"{self.commit}-guide", f"{self.commit.lower()}-guide", "REF1234-guide"):
             self.assertNotEqual(self.compile(build_id)[0], 2, build_id)
-        code, said = self.compile(f"{other}-fw")
+        self.assertNotEqual(self.compile(f"{self.commit}-noguide", guide="0")[0], 2)
+        code, said = self.compile(f"{other}-guide")
         self.assertEqual(code, 2, said)
         self.assertIn(f"the one checked out is {self.commit}", said)
         (self.root / "vna_modules" / "source.c").write_text("int two;\n", encoding="ascii")
-        code, said = self.compile(f"{self.commit}-fw")
+        code, said = self.compile(f"{self.commit}-guide")
         self.assertEqual(code, 2, said)
         self.assertIn("must say -dirty", said)
-        for build_id in (f"{self.commit}-dirty-fw", "REF1234-fw"):
+        for build_id in (f"{self.commit}-dirty-guide", "REF1234-guide"):
             self.assertNotEqual(self.compile(build_id)[0], 2, build_id)
+        self.assertNotEqual(self.compile(f"{self.commit}-dirty-noguide", guide="0")[0], 2)
 
     def test_a_build_that_stops_leaves_no_files_of_an_earlier_one(self) -> None:
         build = self.port / "build"
         build.mkdir()
-        mine = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-fw{ending}" for ending in (".bin", ".bin.sha256", ".elf", ".map")]
-        others = [build / "LiteVNA64_DipStick-V0.2-m0-REF5678-fw.bin", build / "LiteVNA64_Eraser-V0.2-m0-REF1234-eraser.bin"]
-        for path in mine + others:
+        endings = (".bin", ".bin.sha256", ".elf", ".map")
+        mine = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-guide{ending}" for ending in endings]
+        without = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-noguide{ending}" for ending in endings]
+        others = [build / "LiteVNA64_DipStick-V0.2-m0-REF5678-guide.bin", build / "LiteVNA64_Eraser-V0.2-m0-REF1234-eraser.bin",
+                  build / "LiteVNA64_DipStick-V0.2-m0-REF1234-fw.bin"]
+        for path in mine + without + others:
             path.write_bytes(b"from an earlier build")
-        code, said = self.compile("REF1234-fw")
+        code, said = self.compile("REF1234-guide")
         self.assertNotEqual(code, 2, said)
         self.assertEqual([path.name for path in mine if path.exists()], [])
-        self.assertEqual([path.exists() for path in others], [True, True])
+        # the build without the guide has another name: neither build removes or overwrites the other's files
+        self.assertEqual([path.exists() for path in without], [True] * 4)
+        code, said = self.compile("REF1234-noguide", guide="0")
+        self.assertNotEqual(code, 2, said)
+        self.assertEqual([path.name for path in without if path.exists()], [])
+        self.assertEqual([path.exists() for path in others], [True, True, True])
 
 
 if __name__ == "__main__":
