@@ -149,6 +149,9 @@ typedef struct {
   uint8_t cal_band_n;
   // about
   const char *version;
+#ifdef DT_LITEVNA
+  const char *build_id;        // which build exactly, as lv_flash.py prints it for the file; NULL if the build did not say
+#endif
 } dt_model_t;
 
 #ifdef DT_LITEVNA

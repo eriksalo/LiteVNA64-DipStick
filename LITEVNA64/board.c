@@ -61,7 +61,10 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
     if (!clock_on_tcxo()) return -1;
     if (measure_point(0, hz) < 0) return -1;
     float a = pts[0].s11.re, b = pts[0].s11.im;
-    if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;   /* no reference signal */
+    /* Not a number, or absurd: the reference read exactly zero. A reference that is only weak or
+     * missing gives an ordinary-looking number with the PF_LOWREF flag (aether/vna.h), and that is
+     * returned as a reading with a warning: DipStick shows it as it shows any other (dipstick.c). */
+    if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;
     *re = a; *im = b;
     return pts[0].flags;
 }

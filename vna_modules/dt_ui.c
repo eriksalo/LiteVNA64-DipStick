@@ -419,7 +419,11 @@ static const char *const dt_menu_notes[] = {
   "Results you saved in Antenna Check. Lay one over a live sweep to see what changed.",
   "Step-by-step open, short and load calibration on PORT 1.",
   "The Smith and R + jX charts and Coax Test, for when you want more than SWR.",
+#ifdef DT_LITEVNA                // (no brightness setting and no SD card on that unit)
+  "Theme, which way up the screen is, jog direction, touch calibration, reference and ITU region.",
+#else
   "Theme, brightness, screen orientation, jog direction, touch calibration and SD backup.",
+#endif
 };
 _Static_assert(sizeof dt_menu_notes / sizeof dt_menu_notes[0] == M_COUNT, "one note per main menu entry");
 static const char *const dt_adv_notes[] = {
@@ -439,7 +443,7 @@ static const char *dt_help_text(uint8_t view) {
   // Nothing in DipStick restarts this unit into its bootloader: the page says how a file is sent
   case DT_HELP_FW: return "#FIRMWARE UPDATE\nA firmware file is sent from a computer over USB. Nothing on these screens starts that: it is done with the power switch and the jog.\n"
                           "1. Switch the unit off.\n"
-                          "2. Switch it on with the jog pushed in. The screen stays blank. Let go as soon as the computer shows the unit's port.\n"
+                          "2. Switch it on with the jog pushed straight in, not to a side. The screen stays blank. Let go as soon as the computer shows the unit's port.\n"
                           "3. On the computer, run lv_flash.py check on the file, then lv_flash.py flash. The unit restarts by itself: keep off the jog until the menu shows.\n"
                           "The README of this port has every step. To leave the blank screen without sending anything, switch off and on.";
 #endif
@@ -770,6 +774,9 @@ static void dt_build_model(void) {
     M.version = DT_VERSION " \x80 LiteVNA 64 port " DT_BUILD;
 #else
     M.version = DT_VERSION " \x80 LiteVNA 64 port " DT_LITEVNA_VERSION;
+#endif
+#ifdef DT_BUILD_ID                                   // which build exactly: the commit, and what kind of image
+    M.build_id = DT_BUILD_ID;
 #endif
 #elif defined(DT_V2)
     M.version = DT_VERSION " \x80 V2_2 / SAA-2N port";

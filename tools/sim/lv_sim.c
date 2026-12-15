@@ -1925,9 +1925,9 @@ static void t_settings(void)
          U.view == V_SETTINGS && U.sel == S_DFU && says("A firmware file is sent from a computer over USB, not from this screen. CHANGE shows the steps."));
   shot("settings_firmware_update");
   tap_text("Firmware update"); expect_view(V_HELP, -1);
-  expect("a tap on the row opens a page that tells how: off, on with the jog pushed in, let go when the port shows, then lv_flash.py check and flash",
+  expect("a tap on the row opens a page that tells how: off, on with the jog pushed straight in, let go when the port shows, then lv_flash.py check and flash",
          says("FIRMWARE UPDATE") && says("A firmware file is sent from a computer over USB.") && says("1. Switch the unit off.") &&
-         says("2. Switch it on with the jog pushed in. The screen stays blank. Let go as soon as the computer shows the unit's port.") &&
+         says("2. Switch it on with the jog pushed straight in, not to a side. The screen stays blank. Let go as soon as the computer shows the unit's port.") &&
          says("3. On the computer, run lv_flash.py check on the file, then lv_flash.py flash. The unit restarts by itself: keep off the jog until the menu shows.") &&
          says("The README of this port has every step."));
   expect("all of the page shows, above its BACK key", !dt_help_clipped && !sim.txt_bad && says("BACK"));
@@ -2021,6 +2021,15 @@ static void t_about(void)
   tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, 0);
   tap_text("About"); expect_view(V_ABOUT, -1);
   expect("About shows DT-1.16 and LiteVNA 64 port with the build's name", says("DT-1.16 \x80 LiteVNA 64 port " DT_BUILD) && says("DipStick"));
+  // Which build exactly: what lv_flash.py says of a file ("About must show build ..."), so that a
+  // person can see on the unit that the file just sent is the one running
+  expect("and under it which build exactly: the word build and the build id, on the panel", says("build " DT_BUILD_ID) && !sim.txt_bad);
+  int build_y = 0, rule_y = 0;
+  for (int i = 0; i < sim.n_txt; i++) {
+    if (!strncmp(sim.txt[i].s, "build ", 6)) build_y = sim.txt[i].y;
+    if (!strncmp(sim.txt[i].s, "Free and open source", 20)) rule_y = sim.txt[i].y;
+  }
+  expect("(that line lies above the rule and the credits)", build_y > 0 && build_y + dt_font_small.height <= rule_y);
   // (Until V0.2 the credits were the V2_2 port's: "runs on the NanoVNA V2 firmware (nanovna-v2)")
   expect("its credits name what this port runs on, AetherVNA's hardware layer, and DipStick's own roots and licence",
          says("Free and open source (GPL). This port runs on AetherVNA's hardware layer (the AetherSDR project); "
@@ -2676,7 +2685,8 @@ static void t_no_reading(void)
   tap_key("MENU"); expect_view(V_MENU, M_CHECK);
   tap_text("Tune Mode"); expect_view(V_TUNE, -1);
   idle(2);
-  expect("Tune Mode says No reading too, and gives no impedance", says("SWR No reading") && says("IMPEDANCE - ") && !U.tune_have);
+  expect("Tune Mode says No reading too, with what to do, and gives no impedance",
+         says("SWR No reading Could not measure. Switch off and on.") && says("IMPEDANCE - ") && !U.tune_have && !sim.txt_bad);
   shot("tune_no_reading");
   // A reading that is on the screen does not stay there when the readings after it fail
   sim.fail_if = NULL;
@@ -2687,7 +2697,8 @@ static void t_no_reading(void)
   expect("and when they fail again that SWR does not stay on the screen: No reading, and no impedance", says("SWR No reading") && says("IMPEDANCE - ") && !U.tune_have);
   tap_key("MENU"); tap_text("SWR Chart"); expect_view(V_CHART, -1);
   idle(2);
-  expect("and so does the chart, with no curve", says("MARKER No reading") && M.chart_n == 0);
+  expect("and so does the chart, with what to do and no curve", says("MARKER No reading Could not measure. Switch off and on.") && M.chart_n == 0 && !sim.txt_bad);
+  shot("chart_no_reading");
   sim.fail_if = NULL;
   idle(2);
   expect("once readings work the chart has its curve, with the marker on the dip", M.chart_n > 0 && fabs(M.mk_f - 14.2e6) < 50000 && !says("No reading"));
@@ -3474,6 +3485,26 @@ static void t_jog_wording(void)
   snprintf(b, sizeof b, "none of the %d help pages and none of the menus' notes tells of a push, a roll or a jog that keeps going%s%s%s%.60s",
            pages, found ? ": \"" : "", found ? found : "", found ? "\" in: " : "", found ? in : "");
   expect(b, pages >= 10 && !found);
+  // Nor do they tell of things other units have and this one does not: a brightness setting, an
+  // SD card, ports marked CH0 and CH1
+  static const char *const not_here[] = {"brightness", "SD ", "SD.", "CH0", "CH1"};
+  const char *other = NULL;
+  for (unsigned i = 0; i < sizeof dt_menu_notes / sizeof dt_menu_notes[0]; i++)
+    for (unsigned k = 0; k < sizeof not_here / sizeof not_here[0]; k++) if (strstr(dt_menu_notes[i], not_here[k])) other = not_here[k];
+  expect("the note under the main menu's Settings row names what Settings has on this unit",
+         !strcmp(dt_menu_notes[M_SETTINGS], "Theme, which way up the screen is, jog direction, touch calibration, reference and ITU region."));
+  snprintf(b, sizeof b, "none of the menu's notes tells of a brightness setting, an SD card or a port called CH0%s%s", other ? ": " : "", other ? other : "");
+  expect(b, !other);
+  click_right(); expect_view(V_MENU, M_SETTINGS);
+  expect("that note is on the screen with the highlight on Settings, all of it on the panel", says(dt_menu_notes[M_SETTINGS]) && !sim.txt_bad);
+  shot("menu_settings_note");
+  click_left(); expect_view(V_MENU, M_ADV);
+  tap_text("Advanced"); tap_text("Coax Test"); expect_view(V_COAXT, -1);
+  hold_right();
+  expect("Coax Test's first step names the port as the case does: PORT 1, not CH0",
+         U.cx_step == 1 && says("Connect the cable to PORT 1 and leave the far end open, with nothing on it. Then press MEASURE.") && !says("CH0") && !sim.txt_bad);
+  shot("coax_test_open");
+  hold_left(); hold_left(); hold_left(); expect_view(V_MENU, M_ADV);
   // And every screen this script has saved a picture of (shot() looks at each as it is saved)
   snprintf(b, sizeof b, "nor does any of the %d screens saved so far%s%.60s", golden_n, sim.jog_words ? ": first " : "", sim.jog_words ? sim.jog_words_s : "");
   expect(b, golden_n > 70 && !sim.jog_words);
@@ -3790,8 +3821,8 @@ static void t_back_to_check(void)
 static void t_eraser(void)
 {
   static const char *const said[2][4] = {
-    {"Saved data erased", "Now send a firmware file.", "Switch off, then on with the jog pressed in,", "and send the file with lv_flash.py."},
-    {"ERASE FAILED", "Nothing more was done.", "Switch off, then on with the jog pressed in,", "and send the file with lv_flash.py."},
+    {"Saved data erased", "Now send a firmware file.", "Switch off, then on with the jog pushed in,", "and send the file with lv_flash.py."},
+    {"ERASE FAILED", "Nothing more was done.", "Switch off, then on with the jog pushed in,", "and send the file with lv_flash.py."},
   };
   char b[240];
   printf("The eraser file\n");

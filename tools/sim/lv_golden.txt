@@ -53,10 +53,10 @@ settings_turned 325958328352021c
 settings_75_ohm a3cc25a7486a0378
 check_75_ohm 65e5f146ff386070
 settings_firmware_update 6fa337fe7b14ffb2
-firmware_update_page f20e78aa1f582a3a
+firmware_update_page f0afb3983660d8d5
 touch_calibration faa4a2c2e22fd225
-about 2d75298de37ca53e
-about_approved 638d536a52aa0056
+about ecdd593807fa2cb2
+about_approved 40899894b3a652da
 stop_no_clock 7cd4ed0459b81df3
 power_on_no_signal_source 76ae575815c01f01
 cal_done_band_only a38cd3bbb766302e
@@ -65,10 +65,11 @@ bands_hf_after_power_cut 80f85b3a03d45c00
 menu_after_erase d02d7c88fa0612d2
 cal_no_reading baf2b948a943585d
 check_no_reading 73538244745922ab
-tune_no_reading e4435ecb2c66ff3f
+tune_no_reading 9dc14abcef25935f
+chart_no_reading fa59c2f072a94d1b
 multi_no_reading e3e7fb85839dca6a
 cable_no_reading 2ebd55a9a91abba4
-coax_test_no_reading b5d487beef9503f6
+coax_test_no_reading 73ecc383ccee58bd
 let_go_check 96bda16767d92247
 let_go_menu fd2f6d0e7f607a98
 let_go_cal_step 7f4e13f84e4c11ab
@@ -81,6 +82,8 @@ help_check 23dc23387f3efc68
 chart_note 0a777342ba3caa1c
 help_chart 88c1225ccd63ee35
 help_advanced dbfb0c5019c9486e
+menu_settings_note d109c10d247440dd
+coax_test_open 798200567409e7c8
 let_go_cal_save 253a88ea56789b4f
 cal_not_saved_jog_held 0f9647979e4356ed
 cal_not_saved_erased b9383d74280a830a

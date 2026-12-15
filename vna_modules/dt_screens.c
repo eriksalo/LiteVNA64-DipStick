@@ -556,8 +556,12 @@ static void build_tune(const dt_model_t *m) {
   // Hero: SWR, verdict, best seen
   highlight(y, h, T->accent);
   dt_text(18, y + 8, &dt_font_small, T->muted, DT_LEFT, "SWR");
-  if (!(m->flags & DTM_VALID)) dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, WAITING(m, "Measuring..."));
-  else if (m->flags & DTM_OPEN) {
+  if (!(m->flags & DTM_VALID)) {
+    dt_text(18, y + 40, &dt_font_big, T->muted, DT_LEFT, WAITING(m, "Measuring..."));
+#ifdef DT_LITEVNA
+    if (m->no_reading) dt_text(18, y + 72, &dt_font_body, T->para, DT_LEFT, "Could not measure. Switch off and on.");
+#endif
+  } else if (m->flags & DTM_OPEN) {
     dt_text(18, y + 26, &dt_font_title, T->warn, DT_LEFT, "No load");
     dt_text(18, y + 64, &dt_font_body, T->para, DT_LEFT, "Check coax and connector");
   } else {
@@ -828,7 +832,18 @@ static void build_about(const dt_model_t *m) {
   dt_text(48, 60, &dt_font_big, T->on_accent, DT_CENTER, "DT");
   dt_text(92, 42, &dt_font_title, T->strong, DT_LEFT, "DipStick");
   dt_text(92, 72, &dt_font_body, T->text, DT_LEFT, "by Dude Tested");
+#ifdef DT_LITEVNA
+  // Two lines: the version, and which build exactly (what lv_flash.py says of the file that was sent)
+  dt_text(92, 90, &dt_font_small, T->muted, DT_LEFT, m->version ? m->version : "");
+  if (m->build_id) {
+    char line[50] = "build ";
+    strncat(line, m->build_id, 40);
+    for (int n = (int)strlen(line); n > 8 && dt_text_width(&dt_font_small, line) > DT_W - 92 - 8;) strcpy(line + --n, "..");
+    dt_text(92, 104, &dt_font_small, T->muted, DT_LEFT, dt_strdup(line));
+  }
+#else
   dt_text(92, 94, &dt_font_small, T->muted, DT_LEFT, m->version ? m->version : "");
+#endif
   int y = 120;
   dt_hline(0, y, DT_W, 1, T->border);
   y += 10;
@@ -1065,8 +1080,12 @@ static void build_chart(const dt_model_t *m) {
       p = cat(b2, "RL "); p = dt_fmt_fixed(p, -20.0f * log10f(g), 1); cat(p, " dB");
       dt_text(DT_W - 14, y + 62, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b2));
     }
-  } else
+  } else {
     dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, WAITING(m, "Sweeping..."));
+#ifdef DT_LITEVNA
+    if (m->no_reading) dt_text(18, y + 52, &dt_font_body, T->para, DT_LEFT, "Could not measure. Switch off and on.");
+#endif
+  }
   switch (m->chart) {
     case DT_CHART_SMITH: build_smith(m); break;
     case DT_CHART_RX:    build_rx_chart(m); break;
@@ -1346,7 +1365,11 @@ static void build_coaxt(const dt_model_t *m) {
     }
     y += h + 14;
     wrap(18, y, DT_W - 36, &dt_font_body, T->para, m->cx_step == 1
+#ifdef DT_LITEVNA                              // (its ports are marked PORT 1 and PORT 2)
+         ? "Connect the cable to PORT 1 and leave the far end open, with nothing on it. Then press MEASURE."
+#else
          ? "Connect the cable to PORT 1 (CH0) and leave the far end open, with nothing on it. Then press MEASURE."
+#endif
          : "Put a short on the far end: a shorting plug, or the centre pin tied to the shield. Then press MEASURE.", 18);
     if (m->cx_msg && !m->cx_busy) wrap(18, y + 4 * 18 + 12, DT_W - 36, &dt_font_body, T->warn, m->cx_msg, 18);
     soft_keys(m);

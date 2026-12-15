@@ -603,7 +603,7 @@ static void ui_enter_dfu(void) {
   centred(240, "Let go of the jog. The unit restarts in", C_TEXT, 1);
   centred(256, "its bootloader, ready for a firmware file.", C_TEXT, 1);
   centred(288, "Switch off and on to cancel.", C_MUTED, 1);
-  // A restart with the jog pressed in would start the chip's own ROM loader instead (AetherVNA's NOTES.md)
+  // A restart with the jog held to a side would start the chip's own ROM loader instead (AetherVNA's NOTES.md)
   for (uint32_t t0 = lv_ms(); lv_ms() - t0 < 1500 || lv_keys();) lv_sleep_ms(10);
   lv_bootloader();
 }
@@ -713,7 +713,7 @@ static void start(void) {
   lv_fill(0, 0, LV_W, LV_H, C_BG);
   centred(190, erased ? "Saved data erased" : "ERASE FAILED", erased ? C_ACCENT : C_BAD, 2);
   centred(226, erased ? "Now send a firmware file." : "Nothing more was done.", C_TEXT, 1);
-  centred(270, "Switch off, then on with the jog pressed in,", C_MUTED, 1);
+  centred(270, "Switch off, then on with the jog pushed in,", C_MUTED, 1);
   centred(286, "and send the file with lv_flash.py.", C_MUTED, 1);
   state = 2;
   return;
