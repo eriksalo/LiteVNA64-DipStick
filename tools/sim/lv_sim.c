@@ -3512,6 +3512,15 @@ static void t_jog_turned(void)
 
 // The eraser file (sh compile.sh eraser) is these same sources built with LV_ERASE_ONLY. check_lv.sh
 // builds the simulator a second time with that flag, and main() then runs this in place of the script.
+// The HF range calibrated from the main menu, by taps. PORT 1 is left with the LOAD on.
+static void calibrate_hf_by_taps(void)
+{
+  tap_text("Calibrate"); tap_text("HF all bands"); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN); tap_key("MEASURE");
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD); tap_key("MEASURE");
+}
+
 //------------------------------------------------------------------------------
 // No save to flash is begun with the jog held (plan, section 3, rule 1). Most
 // saves follow a press that was let go. Two do not: the settings written at the
@@ -3673,6 +3682,89 @@ static void t_save_held(void)
   antenna(14.2e6, 20, 60);
   off_on();
   expect("off and on: a new unit", U.view == V_MENU && U.sel == M_CAL && says("START HERE"));
+}
+
+//------------------------------------------------------------------------------
+// Hold left on the main menu is Antenna Check. What the unit sweeps by then need
+// not be the band it names: a band with no calibration may have been picked, a
+// calibration begun and left, or one finished. Antenna Check must not show any
+// of those under the band's name.
+//------------------------------------------------------------------------------
+// Is the sweep the one Antenna Check makes of band `b`: its range with half a band each side?
+static int sweeps_band(int b)
+{
+  freq_t lo, hi;
+  dt_view_range(b, &lo, &hi);
+  return dt_band == b && frequency0 == lo && frequency1 == hi;
+}
+static void t_back_to_check(void)
+{
+  section("36. Back from the menu is the band's own Antenna Check", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  antenna(14.2e6, 20, 60);
+  calibrate_hf_by_taps();
+  antenna(14.2e6, 20, 60);
+  expect("a new unit, calibrated for HF, no band chosen yet", U.view == V_CAL_DONE && !U.cal_save_bad && dt_band < 0 && get_properties(0));
+  hold_left(); expect_view(V_MENU, M_CHECK);
+
+  // No band: a calibration begun for another range, and left
+  tap_text("Calibrate"); tap_text("VHF / UHF"); expect_view(V_CAL_STEP, -1);
+  expect("Calibrate, VHF / UHF: the sweep is 45 to 475 MHz, with no calibration on", frequency0 == 45000000 && frequency1 == 475000000 && !dt_cal_ok());
+  hold_left(); expect_view(V_CAL_SETUP, 1);
+  expect("left with hold left: the HF calibration and its range are back", dt_cal_ok() && frequency0 == 1500000 && frequency1 == 31000000 && sweep_points == 201);
+  hold_left(); expect_view(V_MENU, M_CAL);
+  expect("the menu does not say NO CAL, nor that Calibrate is needed", !says("NO CAL") && !says("NEEDED") && !says("START HERE") && says("CAL OK"));
+  hold_left(); expect_view(V_CHECK, -1);
+  idle(2);
+  check_reading("hold left on the menu: Antenna Check, the whole calibrated range", 14.2e6, 1.20);
+
+  // A band
+  tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m", 14.2e6, 1.20);
+  expect("20m: 13.825 to 14.525 MHz", sweeps_band(5) && frequency0 == 13825000 && frequency1 == 14525000);
+
+  // 1. A band with no calibration is picked, and Calibrate left by hold left, twice
+  tap_key("BAND"); tap_text("VHF / UHF"); tap_text("2m");
+  expect("2m has no calibration: Calibrate opens, with VHF / UHF picked. The status bar says NO CAL, and the sweep is 2m's", U.view == V_CAL_SETUP && U.sel == 1 &&
+         says("NO CAL") && !dt_cal_ok() && sweeps_band(11));
+  hold_left(); expect_view(V_MENU, M_CAL);
+  expect("the menu names 2m, and says NO CAL", says("2m") && says("NO CAL") && sweeps_band(11));
+  hold_left(); expect_view(V_CHECK, -1);
+  idle(1);
+  expect("hold left on the menu: Antenna Check on 2m, sweeping 2m, and saying it is not calibrated",
+         sweeps_band(11) && !dt_cal_ok() && says("2m") && says("NO CAL") && says("BAND NOT CALIBRATED") && !says("CAL OK"));
+  tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m again", 14.2e6, 1.20);
+
+  // 2. A calibration begun and left
+  tap_key("MENU"); tap_text("Calibrate"); tap_text("VHF / UHF"); expect_view(V_CAL_STEP, -1);
+  expect("Calibrate, VHF / UHF, with 20m in use: the sweep is 45 to 475 MHz", frequency0 == 45000000 && frequency1 == 475000000 && !dt_cal_ok() && dt_band == 5);
+  attach(DEV_OPEN); tap_key("MEASURE");
+  expect("the OPEN measured: step 2 of 3", U.view == V_CAL_STEP && U.cal_step == 1);
+  antenna(14.2e6, 20, 60);
+  hold_left(); expect_view(V_CAL_SETUP, 1);
+  expect("left with hold left: 20m's range and calibration are back", sweeps_band(5) && dt_cal_ok());
+  hold_left(); expect_view(V_MENU, M_CAL);
+  idle(1);
+  expect("the menu says CAL OK, and not that Calibrate is needed", says("CAL OK") && !says("NO CAL") && !says("NEEDED") && says("20m"));
+  hold_left(); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("hold left on the menu after that: 20m", 14.2e6, 1.20);
+  expect("and it is 20m that is swept", sweeps_band(5));
+
+  // 3. A calibration finished, and its last screen left by hold left
+  tap_key("MENU");
+  calibrate_hf_by_taps();
+  antenna(14.2e6, 20, 60);
+  expect("HF calibrated again, with 20m in use: the sweep is still the calibration's, 1.5 to 31 MHz",
+         U.view == V_CAL_DONE && !U.cal_save_bad && dt_band == 5 && frequency0 == 1500000 && frequency1 == 31000000);
+  hold_left(); expect_view(V_MENU, M_CHECK);
+  hold_left(); expect_view(V_CHECK, -1);
+  idle(1);
+  expect("hold left on the Calibrated screen, and on the menu: Antenna Check sweeps 20m, not the range just calibrated", sweeps_band(5) && dt_cal_ok());
+  check_reading("20m after a calibration", 14.2e6, 1.20);
 }
 
 static void t_eraser(void)
@@ -3973,8 +4065,9 @@ int main(int argc, char **argv)
   t_jog_wording();
   t_jog_turned();
   t_save_held();
+  t_back_to_check();
 
-  printf("36. Over the whole run\n");
+  printf("37. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);

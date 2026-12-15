@@ -28,7 +28,7 @@ cal_wrong_part_open 3e5c74ff752343d2
 cal_done_vhf bb892cec07b07ae9
 bands_vhf 34964245471aa97b
 check_2m 5a3ab0756003d95a
-cal_setup_lora e94ca80eb5da3dae
+cal_setup_lora 2385c0e4f4ed4bdd
 cal_open_was_load 9d05354d3bbbd572
 cal_done_lora e13f5d85f3b04bc8
 check_lora915 40bfe37d2f59e96b

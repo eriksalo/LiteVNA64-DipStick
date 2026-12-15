@@ -1511,15 +1511,38 @@ static void dt_cx_use_vf(void) {
   dt_go(V_CABLE, 0);
 }
 
+#ifdef DT_LITEVNA
+static void dt_open_check(void);
+// A calibration given up. dt_cal_begin() switched the calibration off and put the sweep on the
+// range to be calibrated: back to the band in use, or with no band to a saved calibration, so
+// that the menu does not say NO CAL of a unit that has one, and nothing sweeps that range as if
+// it were the band's.
+static void dt_cal_leave(void) {
+  if (dt_band >= 0) { dt_select_band(dt_band); return; }
+  int slot = dt_any_cal_slot();
+  if (slot >= 0) load_properties(slot);
+}
+#endif
+
 static void dt_back(void) {
   switch (U.view) {
+#ifdef DT_LITEVNA
+    // As the menu's first row does it: with the band's own range and calibration. What is being
+    // swept may be something else by now: a calibration's range, or the band left for another.
+    case V_MENU:      dt_open_check(); break;
+#else
     case V_MENU:      dt_go(V_CHECK, 0); break;
+#endif
     case V_CHECK:     dt_go(V_MENU, M_CHECK); break;
     case V_MULTI:     dt_go(V_MENU, M_MULTI); break;
     case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
-    case V_CAL_STEP:  dt_go(V_CAL_SETUP, U.cal_range); break;
+    case V_CAL_STEP:
+#ifdef DT_LITEVNA
+      dt_cal_leave();
+#endif
+      dt_go(V_CAL_SETUP, U.cal_range); break;
     case V_CAL_DONE:  dt_go(V_MENU, M_CHECK); break;
     case V_SETTINGS:  dt_go(V_MENU, M_SETTINGS); break;
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
@@ -1565,7 +1588,11 @@ static void dt_open_check(void) {
 static void dt_open_band(int b) {
   U.cmp_seq = 0;
   if (dt_band_cal_slot(b) < 0) {                   // no calibration covers it: calibrate first
+#ifdef DT_LITEVNA
+    dt_select_band(b);                             // its range, and NO CAL: not the band and calibration that were in use
+#else
     dt_band = b;
+#endif
     int sel = 3;
     for (int i = 0; i < DT_CAL_PRESETS; i++)
       if (dt_band_lo(b) >= dt_cal_ranges[i].lo && dt_band_hi(b) <= dt_cal_ranges[i].hi) { sel = i; break; }
