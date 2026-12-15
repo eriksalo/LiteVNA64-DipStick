@@ -98,6 +98,7 @@ enum { LATCH_OFF, LATCH_BLIT, LATCH_FRAME, LATCH_AVERAGING, LATCH_TIME, LATCH_CU
 #define SIM_TEXT_LEN 72
 #define SIM_VIEWS   24               // room for every screen dt_ui.c has
 #define SIM_ACTED   40               // room for everything sim_acted_now() looks at
+#define SIM_ACTED_FLASH 34           // where among them the number of calls to flash is
 
 // Everything the simulator itself has to remember. It is the one thing (with the
 // fingerprint table) that switching the unit off and on does not put back.
@@ -136,17 +137,24 @@ static struct {
   // the jog as the firmware reads it, and what it does then (sim_watch)
   int key_read;                           // what lv_keys() last answered
   uint64_t keys_down_us, keys_up_us;      // when the jog last went down, and when it was last let go
-  uint64_t key_up_read_us;                // when the firmware first read it released after reading it held
-  uint64_t key_run_us, key_held_us;       // the last unbroken run of readings that said "held": its first, and its last so far
+  uint64_t key_up_read_us, key_up_last_us;// when the firmware first read it released after reading it held, and when it last read it released
+  long turn, acted_turn;                  // turns of the main loop so far; the one in which an action was last begun, the jog let go
+  int acted_on;                           // how often such an action went on after one of its saves found the jog pushed meanwhile
+  uint64_t key_run_us, key_held_us;       // the press last read (readings of "held" less than 19 ms of "released" apart): its first, and its last so far
   uint32_t acted[SIM_ACTED];              // everything that only an action changes, as it last was
   int acted_n, acted_held;                // how often it changed; how often with the jog last read as held
-  int acted_early, acted_late;            // ... for a hold: before the jog had read released for 19 ms; let go after the 2 s
+  int acted_early, acted_late;            // ... before the jog had read released for 19 ms; for a hold, let go after the 2 s
   int hold_acts, cue_acted, cue_early;    // holds seen to act, and the last of them by its cue; cues that came up too soon
   uint64_t acted_us, acted_first_us;      // when it last changed; when it first did since acted_first_us was set to 0
   char acted_held_s[160];
+  // flash and the jog itself, whatever the firmware last read of it (sim_flash_begun)
+  uint64_t flash_begin_us, flash_end_us;  // when the last save began (an erase, or a write that follows no erase), and when it was over
+  int flash_jog;                          // erases and writes begun with the jog down for 5 ms or more
+  char flash_jog_s[120];
   long sweeps;                            // sweeps begun
   // the LET GO cue
   int cue_n, cue_up, cue_view, cue_sel;   // times drawn; not drawn over since; the screen and the row it was drawn on
+  int cue_save, cue_saves;                // the last one was drawn before a calibration is saved, not for a hold; how many were
   uint64_t cue_us, cue_gone_us;           // when it was last drawn, and when a frame last took it away
   long cue_readings;                      // readings taken up to then
   uint16_t cue_px[DT_KEYS_H][LV_W];       // the row of keys with the cue on it
@@ -388,8 +396,17 @@ int lv_keys(void)
   }
   sim_levels(1);
   if (sim.keys) sim_seen();
-  if (sim.keys) { if (!sim.key_read) sim.key_run_us = sim.us; sim.key_held_us = sim.us; }
-  if (sim.key_read && !sim.keys) sim.key_up_read_us = sim.us;
+  if (sim.keys) {
+    // A press, as the firmware reads it, is over when the jog has read released for 19 ms. A reading
+    // of "held" sooner than that carries the same press on: contact lost for a moment, or a bounce.
+    // (From the first reading of "released" to the last: key_is_up() in lv_input.c reads five times in
+    // those 20 ms, and a "held" among them, the last one too, is the same press still.)
+    if (!sim.key_read && (!sim.key_held_us || sim.key_up_last_us - sim.key_up_read_us >= 19000ull)) sim.key_run_us = sim.us;
+    sim.key_held_us = sim.us;
+  } else {
+    if (sim.key_read) sim.key_up_read_us = sim.us;
+    sim.key_up_last_us = sim.us;
+  }
   sim.key_read = sim.keys;
   return sim.keys;
 }
@@ -571,9 +588,36 @@ static int sim_flash_inside(uint32_t addr, uint32_t len)
   return addr >= LV_FLASH_BASE && addr <= LV_FLASH_END && len <= LV_FLASH_END - addr;
 }
 
+// The jog itself at this moment, and since when it has been down: looked up in the script, which
+// is not applied by that. (The firmware learns of it only by reading the jog.)
+static int sim_jog_now(uint64_t *since)
+{
+  int level = sim.keys;
+  uint64_t t = sim.keys_down_us;
+  for (int i = 0; i < sim.n_ev && sim.ev[i].t <= sim.us; i++)
+    if (sim.ev[i].kind == EV_KEYS) { if (!level && sim.ev[i].a) t = sim.ev[i].t; level = sim.ev[i].a; }
+  *since = t;
+  return level;
+}
+// An erase or a write begins. The rule (plan, section 3, rule 1) is about the jog itself, not
+// about what the firmware last read of it: no save is begun with the jog held, however long ago
+// the firmware last looked. 5 ms are allowed for a jog that goes down between the firmware's
+// last look and this. An erase and the write that follows it are one save: asked once.
+static void sim_flash_begun(uint32_t addr)
+{
+  uint64_t since = 0;
+  if (sim.us - sim.flash_end_us <= 1000) return;
+  sim.flash_begin_us = sim.us;
+  if (sim_jog_now(&since) && sim.us - since >= 5000) {
+    if (!sim.flash_jog++) snprintf(sim.flash_jog_s, sizeof sim.flash_jog_s, "at 0x%08X, %.3f s after switch-on, the jog down for %.3f s by then",
+                                   addr, sim.us / 1e6, (sim.us - since) / 1e6);
+  }
+}
+
 int lv_flash_erase(uint32_t addr, uint32_t len)
 {
   sim_watch();
+  sim_flash_begun(addr);
   sim.flash_calls++;
   if (!sim_flash_inside(addr, len)) return sim_flash_refuse("erase outside the area", addr, len);
   if (addr & (LV_FLASH_SECTOR - 1)) return sim_flash_refuse("erase not on a sector boundary", addr, len);
@@ -590,6 +634,7 @@ int lv_flash_erase(uint32_t addr, uint32_t len)
   sim.flash_sectors += sectors;
   if (cut) sim_halt(HALT_POWER_CUT);
   sim_tick((uint64_t)sectors * US_ERASE);
+  sim.flash_end_us = sim.us;
   return 1;
 }
 int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
@@ -597,6 +642,7 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
   const uint8_t *b = data;
   uint8_t *cell = SIM_FLASH + (addr - LV_FLASH_BASE);
   sim_watch();
+  sim_flash_begun(addr);
   sim.flash_calls++;
   if (!sim_flash_inside(addr, len + (len & 1))) return sim_flash_refuse("write outside the area", addr, len);
   if (addr & 1) return sim_flash_refuse("write at an odd address", addr, len);
@@ -615,6 +661,7 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
   sim.flash_words += i / 2;
   if (cut) sim_halt(HALT_POWER_CUT);
   sim_tick((uint64_t)(i / 2) * US_PROGRAM);
+  sim.flash_end_us = sim.us;
   return ok;
 }
 
@@ -644,6 +691,7 @@ static void sim_acted_now(uint32_t a[SIM_ACTED])
   a[n++] = (uint32_t)dt_band; a[n++] = (uint32_t)dt_mode; a[n++] = dt_target_freq; a[n++] = (uint32_t)dt_itu;
   a[n++] = frequency0; a[n++] = frequency1; a[n++] = sweep_points; a[n++] = cal_status;
   a[n++] = (uint32_t)golden_hash(&config, sizeof config);
+  if (n != SIM_ACTED_FLASH) { printf("FAILED: SIM_ACTED_FLASH is not where the calls to flash are\n"); exit(2); }
   a[n++] = (uint32_t)sim.flash_calls; a[n++] = (uint32_t)sim.avg; a[n++] = (uint32_t)sim.rot_alt; a[n++] = (uint32_t)sim.backlight;
   a[n++] = (uint32_t)sim.bootloader;
   if (n > SIM_ACTED) { printf("FAILED: SIM_ACTED is too small\n"); exit(2); }
@@ -651,23 +699,41 @@ static void sim_acted_now(uint32_t a[SIM_ACTED])
 // Called as the firmware asks the board for anything, before that is done: has it acted since it
 // last asked? Time moves only inside the board's calls, so what is found here happened at this
 // very moment on the clock. The rule (plan, section 3, rule 1): never while the jog, as the
-// firmware itself last read it, is held. That goes for whatever the action came from: a hold, a
-// click, a tap. For a hold there is more. The press the firmware last read was a hold if LET GO
-// came up in it, and what such a press does it may do only when the jog has since read released
-// for 20 ms on end (19 on the clock: the port counts whole milliseconds), and only if the first
-// of those readings came within 2 s of the cue, less those 20 ms. (The last of these is counted
-// here and claimed only where no tap is made: a tap that waited for the jog to be let go is taken
-// however long the jog was held.)
+// firmware itself last read it, is held, and never before it has since read released for 20 ms on
+// end (19 on the clock: the port counts whole milliseconds). That goes for whatever the action
+// came from: a hold, a click, a tap, a save that was waiting. For a hold there is more. The press
+// the firmware last read was a hold if LET GO came up in it, and what such a press does it may do
+// only if the first of those readings of "released" came within 2 s of the cue, less the 20 ms.
+// (That is counted here and claimed only where no tap is made: a tap that waited for the jog to be
+// let go is taken however long the jog was held.)
+// What this cannot see is a stretch in which the firmware does not read the jog at all (a
+// calibration step, a scan, Cable Check): there the level last read is an old one. Flash has a
+// rule of its own for that (sim_flash_begun).
+// One thing is done with the jog read as held. The last step of a calibration measures for
+// seconds without reading the jog; if it is found held then, and stays held for the 2 s of LET
+// GO, the wizard goes on to its last screen, which says Not saved. It must: nothing may wait
+// without end. It writes nothing to flash in that, and this checks so.
+// And one thing is finished with it. An action that saves a setting asks the jog once more before
+// the save (config_save), 20 ms long. A jog pushed in those 20 ms stops the save, and the action
+// that was begun with the jog let go is then carried to its end: what it changes after that, in
+// the same turn of the main loop, is not a new action. (One turn takes one press or tap.) Flash is
+// not part of that allowance: sim_flash_begun judges every erase and write by the jog itself.
 static void sim_watch(void)
 {
   uint32_t now[SIM_ACTED];
   if (!sim.powered) return;
   sim_acted_now(now);
   if (!memcmp(now, sim.acted, sizeof now)) return;
-  int hold = sim.cue_us && sim.key_run_us && sim.cue_us >= sim.key_run_us;
-  const char *why = sim.key_read ? "with the jog last read as held" :
-                    hold && sim.us - sim.key_up_read_us < 19000ull ? "after a hold, the jog not yet read released for 19 ms" : NULL;
-  if (sim.key_read) sim.acted_held++;
+  // (Nor is starting up an action. A new unit reads the jog as it starts, before it saves its
+  // settings for the first time, and starts whether the jog is held or not.)
+  if (state != 1) { memcpy(sim.acted, now, sizeof now); return; }
+  int unsaved = sim.cue_save && sim.key_read && sim.acted[1] == V_CAL_STEP && now[1] == V_CAL_DONE && now[SIM_ACTED_FLASH] == sim.acted[SIM_ACTED_FLASH];
+  int hold = sim.cue_us && sim.key_run_us && sim.cue_us >= sim.key_run_us && !sim.cue_save;
+  const char *why = unsaved ? NULL : sim.key_read ? "with the jog last read as held" :
+                    sim.key_held_us && sim.us - sim.key_up_read_us < 19000ull ? "with the jog not yet read released for 19 ms" : NULL;
+  if (why && sim.in_poll && sim.acted_turn == sim.turn && now[SIM_ACTED_FLASH] == sim.acted[SIM_ACTED_FLASH]) { why = NULL; sim.acted_on++; }
+  else if (!why && !unsaved && sim.in_poll) sim.acted_turn = sim.turn;
+  if (why && sim.key_read) sim.acted_held++;
   else if (why) sim.acted_early++;
   if (hold && !sim.key_read && sim.key_up_read_us > sim.cue_us + 1985000ull) sim.acted_late++;
   if (hold && sim.cue_acted != sim.cue_n) { sim.cue_acted = sim.cue_n; sim.hold_acts++; }
@@ -686,8 +752,12 @@ static void sim_watch(void)
 static void sim_cue_drawn(void)
 {
   sim.cue_n++; sim.cue_up = 1; sim.cue_us = sim.us;
-  // 20 ms of debounce and 0.6 s of holding, from the first reading that said "held": never sooner
-  if (!sim.key_read || sim.us - sim.key_run_us < 618000ull) sim.cue_early++;
+  // The cue before a calibration is saved (key_await_up) is not for a hold: it comes up as soon as
+  // the jog is found held when the last step has been measured
+  sim.cue_save = U.active && U.view == V_CAL_STEP && U.cal_step == 2 && U.cal_done == 7;
+  sim.cue_saves += sim.cue_save;
+  // Any other: 20 ms of debounce and 0.6 s of holding, from the first reading that said "held": never sooner
+  if (!sim.key_read || (!sim.cue_save && sim.us - sim.key_run_us < 618000ull)) sim.cue_early++;
   sim.cue_view = sim_view(); sim.cue_sel = U.sel;
   sim.cue_readings = sim.readings;
   memcpy(sim.cue_px, sim.fb[DT_KEYS_Y], sizeof sim.cue_px);
@@ -779,6 +849,7 @@ static int poll(void)
   sim.deadline = sim.us + 600 * 1000 * MS;          // nothing in DipStick takes ten minutes
   if (setjmp(sim.halt)) { sim.in_poll = 0; return 0; }
   sim.in_poll = 1;
+  sim.turn++;
   dipstick_poll();
   sim.in_poll = 0;
   sim.us += US_LOOP;
@@ -969,8 +1040,9 @@ static void power_on(void)
   sim.us = 0; sim.powered = 1; sim.halt_why = HALT_NONE;
   sim.read_us = 0;
   sim.key_read = sim.cue_up = 0;
-  sim.keys_down_us = sim.keys_up_us = sim.key_up_read_us = sim.acted_us = sim.cue_us = sim.cue_gone_us = 0;
+  sim.keys_down_us = sim.keys_up_us = sim.key_up_read_us = sim.key_up_last_us = sim.acted_us = sim.cue_us = sim.cue_gone_us = 0;
   sim.key_run_us = sim.key_held_us = 0;
+  sim.flash_end_us = 0; sim.cue_save = 0;
   sim_acted_now(sim.acted);
   sim.rot_alt = sim.backlight = sim.avg = sim.capture = 0;
   sim.rng = sim.seed;
@@ -2124,6 +2196,16 @@ static void t_flash(void)
   sim_flash_writable(1);
   memset(SIM_FLASH + STORE_SIZE, 0xA5, LV_FLASH_END - own_end);
   sim_flash_writable(0);
+  // One reading of "released" is not "let go": the jog goes down 1 ms after erase first reads it
+  calls = sim.flash_calls;
+  sim_event(sim.us + 1 * MS, EV_KEYS, LV_KEY_LEFT, 0);
+  done = console_erase();
+  expect("erase as the jog goes down, read released once and held 5 ms later: refused, and nothing in flash is touched",
+         done == -1 && sim.flash_calls == calls && sim.key_read == LV_KEY_LEFT);
+  sim_event(sim.us + 300 * MS, EV_KEYS, 0, 0);
+  run();
+  click_right();                                    // (that press was a click to the left: the target one step down. And up again)
+  idle(1);
   sectors = sim.flash_sectors;
   uint64_t t0 = sim.us;
   done = console_erase();
@@ -2138,6 +2220,19 @@ static void t_flash(void)
   memset(SIM_FLASH + STORE_SIZE, 0xFF, LV_FLASH_END - own_end);     // and that is put back as the script found it
   sim_flash_writable(0);
   expect("until the next start the unit carries on with what it has in memory", U.view == V_CHECK && dt_cal_ok());
+  // And writes none of it back, so that the unit does start as new: not a result, not the band
+  // 5 s after it was picked with the arrows (section 31), not a setting
+  calls = sim.flash_calls;
+  tap_key("SAVE"); expect_view(V_SAVED, -1);
+  expect("SAVE: nothing is written, and Saved Results has nothing", sim.flash_calls == calls && dt_saved_count() == 0 && flash_blank(LV_FLASH_BASE, STORE_SIZE));
+  tap_key("MENU"); tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  tap_key(DT_KEY_UP);
+  int stepped = dt_band == 6 && U.band_save;
+  run_until(sim.us + 9000 * MS);
+  expect("the band stepped with the arrow, from 20m to 17m: 9 s later it has not been saved", stepped && dt_band == 6 && sim.flash_calls == calls && flash_blank(LV_FLASH_BASE, STORE_SIZE));
+  tap_key("MENU"); tap_text("Settings"); expect_view(V_SETTINGS, S_THEME);
+  hold_right();
+  expect("a setting changed: the theme changes, and nothing is written", DT_THEME_IDX == 1 && sim.flash_calls == calls && flash_blank(LV_FLASH_BASE, STORE_SIZE));
   off_on();
   expect("after off and on it is a new unit again: main menu, Calibrate, START HERE", U.view == V_MENU && U.sel == M_CAL && says("START HERE") && dt_band < 0);
   shot("menu_after_erase");
@@ -2776,7 +2871,7 @@ static void t_let_go(void)
   uint64_t step_end = sim.avg_on_us + sim.avg_took_us;
   snprintf(b, sizeof b, "a hold to the left begun while step 2 measures and kept up: the step is taken whole, LET GO comes up %.2f s after its last reading, "
            "and the step is left %.3f s after the jog is let go", (sim.cue_us - step_end) / 1e6, (sim.acted_us - sim.keys_up_us) / 1e6);
-  expect(b, U.view == V_CAL_SETUP && (cal_status & CALSTAT_SHORT) && about(sim.avg_took_us, 201 * 2 * 0.0123) && sim.keys_down_us < step_end &&
+  expect(b, U.view == V_CAL_SETUP && (U.cal_done & 2) && about(sim.avg_took_us, 201 * 2 * 0.0123) && sim.keys_down_us < step_end &&
          sim.cue_n == cues + 1 && sim.cue_us > step_end + 620 * MS && sim.cue_us < step_end + 1200 * MS &&
          sim.acted_us > sim.keys_up_us && sim.acted_us < sim.keys_up_us + 50 * MS);
   hold_let_go(-1, LV_KEY_LEFT, T_HOLD, "list of ranges again, hold left");
@@ -2816,18 +2911,28 @@ static void t_let_go(void)
          sim.acted_first_us > sim.keys_up_us && sim.acted_first_us < sim.keys_up_us + 50 * MS);
   hold_let_go(-1, LV_KEY_LEFT, T_HOLD, "Settings, hold left once more");
   expect_view(V_MENU, M_SETTINGS);
-  // 8 ms of no contact before the 0.6 s are up end the press as a click (that part of btn_check()
-  // is as it was), and what follows is a new press: here one that outlasts the redraw
+  // 8 ms of no contact before the 0.6 s are up do not end the press either: it is one press of
+  // 0.8 s, a hold. (Until this was changed the first 0.3 s were taken for a click and the rest for
+  // a second press: under a steady hold the highlight moved, and the hold then chose another row.)
   cues = sim.cue_n;
+  int acts = sim.acted_n;
+  sim.acted_first_us = 0;
   jog_at(300, LV_KEY_LEFT, 300);
   jog_at(608, LV_KEY_LEFT, 500);
+  uint64_t went_down = sim.us + 300 * MS;
   run();
-  expect("0.3 s to the left, 8 ms of no contact, 0.5 s more: two clicks; no hold and no cue", U.view == V_MENU && U.sel == M_SETTINGS - 2 && sim.cue_n == cues);
-  // The longest click there is shows no cue either
+  snprintf(b, sizeof b, "0.3 s to the left, 8 ms of no contact, 0.5 s more: one hold. Nothing moves, LET GO comes up once, %.3f s after the jog first went down, "
+           "and the menu is left (for Antenna Check) only when the jog is let go", (sim.cue_us - went_down) / 1e6);
+  expect(b, U.view == V_CHECK && sim.cue_n == cues + 1 && sim.cue_view == V_MENU && sim.cue_sel == M_SETTINGS &&
+         sim.cue_us >= went_down + 620 * MS && sim.cue_us <= went_down + 700 * MS && sim.acted_n == acts + 1 && sim.acted_first_us > sim.keys_up_us);
+  hold_let_go(-1, LV_KEY_LEFT, T_HOLD, "Antenna Check, hold left, back to the menu");
+  expect_view(V_MENU, M_CHECK);
+  click_left(); click_left();
+  expect_view(V_MENU, M_SETTINGS - 1);
+  // The longest click there is shows no cue
+  cues = sim.cue_n;
   press(LV_KEY_RIGHT, 550);
-  expect("a click of 0.55 s moves, and LET GO does not come up", U.view == V_MENU && U.sel == M_SETTINGS - 1 && sim.cue_n == cues);
-  click_right();
-  expect_view(V_MENU, M_SETTINGS);
+  expect("a click of 0.55 s moves, and LET GO does not come up", U.view == V_MENU && U.sel == M_SETTINGS && sim.cue_n == cues);
   // Taps are as they were
   tap_text("Settings");
   expect("a tap opens Settings as before, and shows no cue", U.view == V_SETTINGS && U.sel == 0 && sim.cue_n == cues);
@@ -3197,7 +3302,65 @@ static void t_hold_edges(void)
   expect(b, chose >= 10 && nothing >= 10 && !wrong && chose + nothing == 81);
   for (int i = 0; i < DT_THEME_COUNT && DT_THEME_IDX; i++) hold_right();
   expect("the theme is the first again", DT_THEME_IDX == 0);
+
+  // A jog that bounces as it is let go: held for 0.9 s, let go while LET GO shows, down again 3 to
+  // 18 ms later for 4 to 16 ms. Whether a reading falls into the bounce or between two is for the
+  // clock to decide. Either way the hold selects once, when the jog has been let go for the last
+  // time, and not while it reads held or has read released for less than 20 ms (sim_watch counts).
+  static const int again_ms[] = {3, 6, 9, 12, 15, 18}, for_ms[] = {4, 8, 12, 16};
+  int once = 0, in_bounce = 0, combos = 0, held0 = sim.acted_held, early0 = sim.acted_early;
+  for (unsigned i = 0; i < sizeof again_ms / sizeof again_ms[0]; i++)
+    for (unsigned k = 0; k < sizeof for_ms / sizeof for_ms[0]; k++, combos++) {
+      int theme = DT_THEME_IDX;
+      cues = sim.cue_n;
+      sim.acted_first_us = 0;
+      jog_at(300, LV_KEY_RIGHT, 900);
+      jog_at(300 + 900 + again_ms[i], LV_KEY_RIGHT, for_ms[k]);
+      uint64_t last_up = sim.us + (uint64_t)(300 + 900 + again_ms[i] + for_ms[k]) * MS;
+      run();
+      once += sim.cue_n == cues + 1 && U.view == V_SETTINGS && DT_THEME_IDX == (theme + 1) % DT_THEME_COUNT;
+      in_bounce += sim.acted_first_us <= last_up;
+    }
+  snprintf(b, sizeof b, "held right for 0.9 s, let go, and down again 3 to 18 ms later for 4 to 16 ms, %d ways: %d times the theme changed once; %d times "
+           "anything was done before the jog was let go for the last time; %d times with the jog read as held, %d times before it had read released for 19 ms",
+           combos, once, in_bounce, sim.acted_held - held0, sim.acted_early - early0);
+  expect(b, combos == 24 && once == 24 && !in_bounce && sim.acted_held == held0 && sim.acted_early == early0);
+  for (int i = 0; i < DT_THEME_COUNT && DT_THEME_IDX; i++) hold_right();
+  expect("the theme is the first again", DT_THEME_IDX == 0);
+
+  // Both directions read together for the length of a click. It is taken as a click to the right,
+  // as it always was. (Whether this board can read so is not known. Held on, it is nothing: section 30.)
+  cues = sim.cue_n; acts = sim.acted_n;
+  sim_event(sim.us + 300 * MS, EV_KEYS, LV_KEY_LEFT | LV_KEY_RIGHT, 0);
+  sim_event(sim.us + 420 * MS, EV_KEYS, 0, 0);
+  run();
+  expect("both directions together for 0.12 s: one click to the right, one row down, and no cue",
+         U.view == V_SETTINGS && U.sel == S_THEME + 1 && sim.cue_n == cues && sim.acted_n == acts + 1 && golden_hash(&config, sizeof config) == cfg);
+  click_left(); expect_view(V_SETTINGS, S_THEME);
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
+
+  // Cable Check, where a click of the jog steps the cable type and saves it. A steady hold that
+  // loses contact for 6 ms is still that hold: no click is made of its first part, so the cable
+  // type stays and nothing is written to flash, and MEASURE runs when the jog is let go.
+  tap_text("Cable Check"); expect_view(V_CABLE, -1);
+  attach(DEV_OPEN);
+  static const int lost_ms[] = {150, 300, 450};
+  for (unsigned i = 0; i < sizeof lost_ms / sizeof lost_ms[0]; i++) {
+    int coax = DT_COAX_IDX;
+    long calls = sim.flash_calls, caps = sim.captures, sweeps = sim.sweeps;
+    cues = sim.cue_n;
+    sim.acted_first_us = 0;
+    jog_at(300, LV_KEY_RIGHT, lost_ms[i]);
+    jog_at(300 + lost_ms[i] + 6, LV_KEY_RIGHT, 1500 - lost_ms[i] - 6);
+    run();
+    snprintf(b, sizeof b, "Cable Check, held right for 1.5 s with 6 ms of no contact %d ms in: the cable type stays %s, nothing is written to flash, LET GO "
+             "comes up once, and the cable is measured after the jog is let go", lost_ms[i], dt_coax[coax].name);
+    expect(b, U.view == V_CABLE && DT_COAX_IDX == coax && sim.flash_calls == calls && sim.cue_n == cues + 1 && sim.acted_first_us > sim.keys_up_us &&
+           sim.captures - caps >= 201 && (U.cab.flags & DT_CABLE_VALID));
+    (void)sweeps;
+  }
+  antenna(14.2e6, 20, 60);                            // PORT 1 as this section found it
+  tap_key("MENU"); expect_view(V_MENU, M_CABLE);
 }
 
 static void t_jog_wording(void)
@@ -3305,6 +3468,169 @@ static void t_jog_turned(void)
 
 // The eraser file (sh compile.sh eraser) is these same sources built with LV_ERASE_ONLY. check_lv.sh
 // builds the simulator a second time with that flag, and main() then runs this in place of the script.
+//------------------------------------------------------------------------------
+// No save to flash is begun with the jog held (plan, section 3, rule 1). Most
+// saves follow a press that was let go. Two do not: the settings written at the
+// very first start, and the calibration written after its last step, which
+// measures for 5 s without reading the jog.
+//------------------------------------------------------------------------------
+static void t_save_held(void)
+{
+  char b[400];
+  int kx = 0, ky = 0;
+  section("35. Nothing is saved with the jog held", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  // A new unit switched on with the jog held (a section starts with the unit switched on, jog let
+  // go: so once more, erased again)
+  static const int way[2] = {LV_KEY_RIGHT, LV_KEY_LEFT};
+  for (int k = 0; k < 2; k++) {
+    sim_flash_writable(1);
+    memset(SIM_FLASH, 0xFF, SIM_FLASH_SIZE);
+    sim_flash_writable(0);
+    long calls = sim.flash_calls;
+    power_on();
+    jog_at(0, way[k], 6000);
+    run_until(5000 * MS);
+    snprintf(b, sizeof b, "a new unit switched on with the jog held %s: 5 s on it shows the main menu, and has written nothing to flash", k ? "left" : "right");
+    expect(b, U.active && U.view == V_MENU && U.sel == M_CAL && sim.flash_calls == calls && flash_blank(LV_FLASH_BASE, STORE_SIZE));
+    run();
+    idle(2);
+    expect("nor when the jog is let go: the settings wait for the next save", sim.flash_calls == calls && flash_blank(LV_FLASH_BASE, STORE_SIZE));
+    tap_text("Settings"); expect_view(V_SETTINGS, S_THEME);
+    hold_right();
+    expect("a setting changed after that: it is saved, and what the first start would have saved with it",
+           DT_THEME_IDX == 1 && sim.flash_calls == calls + 2 && !memcmp((const void *)CONFIG_ADDR, &config, sizeof config) && (DT_CFG_FLAGS & DT_FLAG_IMPORTED));
+    off_on();
+    expect("off and on: the main menu in that theme, and nothing more is written", U.view == V_MENU && DT_THEME_IDX == 1 && sim.flash_calls == calls + 2);
+  }
+
+  // A setting. The hold that changes it is acted on with the jog let go, and its save asks the jog
+  // once more, 20 ms long (config_save). The jog is pushed again 21 to 68 ms after it was let go,
+  // for 0.1 s. Soon enough, that push is still part of the hold, which then acts when it ends, and
+  // saves. Later, it comes in the 20 ms before the save: the setting changes and is not saved.
+  // Later still, the save had begun before it. No save is begun with the jog down. (The push itself
+  // is not read as a click: it is over before the screen has been drawn in its new colours.)
+  tap_text("Settings"); expect_view(V_SETTINGS, S_THEME);
+  int theme0 = DT_THEME_IDX, changed = 0, kept = 0, written = 0, ways = 0, jog0 = sim.flash_jog;
+  int first_kept = 0, last_kept = 0;
+  for (int again = 21; again <= 68; again++, ways++) {
+    int theme = DT_THEME_IDX;
+    long calls = sim.flash_calls;
+    jog_at(300, LV_KEY_RIGHT, 900);
+    jog_at(300 + 900 + again, LV_KEY_RIGHT, 100);
+    run();
+    changed += U.view == V_SETTINGS && U.sel == S_THEME && DT_THEME_IDX == (theme + 1) % DT_THEME_COUNT;
+    written += sim.flash_calls == calls + 2 && !memcmp((const void *)CONFIG_ADDR, &config, sizeof config);
+    if (sim.flash_calls == calls) { kept++; last_kept = again; if (!first_kept) first_kept = again; }
+  }
+  snprintf(b, sizeof b, "Theme changed by a hold, and the jog pushed again 21 to 68 ms after it was let go, %d ways: %d times the theme changed once; "
+           "%d times it was saved; %d times not, the jog having gone down in the 20 ms before the save (pushed %d to %d ms after it was let go)",
+           ways, changed, written, kept, first_kept, last_kept);
+  expect(b, ways == 48 && changed == 48 && written + kept == 48 && kept >= 10 && written >= 10 && kept == last_kept - first_kept + 1);
+  expect("no erase and no write was begun with the jog down", sim.flash_jog == jog0);
+  while (DT_THEME_IDX != theme0) hold_right();
+  expect("the next change of the setting is saved, and what was not saved before with it", !memcmp((const void *)CONFIG_ADDR, &config, sizeof config));
+  tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
+
+  // A calibration. The jog goes down 2.5 s after MEASURE is tapped for the last part, while that
+  // part is being measured, and stays down. The step is measured whole (nothing reads the jog
+  // then); LET GO comes up as it ends; 2 s later the jog is still held, and nothing is saved.
+  tap_text("Calibrate"); expect_view(V_CAL_SETUP, 0);
+  tap_text("HF all bands"); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN); tap_key("MEASURE");
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD);
+  expect("OPEN and SHORT measured: step 3 of 3", U.view == V_CAL_STEP && U.cal_step == 2);
+  long calls = sim.flash_calls;
+  int cues = sim.cue_n, saves = sim.cue_saves;
+  uint64_t t0 = sim.us;
+  jog_at(2500, LV_KEY_RIGHT, 9000);
+  sim.latch_arm = LATCH_CUE;
+  tap_key("MEASURE");
+  uint64_t step_end = sim.avg_on_us + sim.avg_took_us;
+  snprintf(b, sizeof b, "the jog pushed right %.1f s into the measuring of the LOAD and kept there: the step is measured whole, LET GO comes up %.3f s after its "
+           "last reading, and %.2f s after that, the jog still held, the screen says Not saved",
+           (t0 + 2500 * MS - sim.avg_on_us) / 1e6, (sim.cue_us - step_end) / 1e6, (sim.cue_gone_us - sim.cue_us) / 1e6);
+  expect(b, U.view == V_CAL_DONE && about(sim.avg_took_us, 201 * 2 * 0.0123) && t0 + 2500 * MS > sim.avg_on_us && t0 + 2500 * MS < step_end &&
+         sim.cue_n == cues + 1 && sim.cue_saves == saves + 1 && sim.cue_us >= step_end && sim.cue_us < step_end + 100 * MS &&
+         sim.cue_gone_us >= sim.cue_us + 2000 * MS && sim.cue_gone_us <= sim.cue_us + 2400 * MS && sim.cue_gone_us < sim.keys_up_us);
+  expect("nothing was written to flash: there is no calibration in the slot", sim.flash_calls == calls && !get_properties(0) && sim.flash_jog == 0);
+  expect("the screen says why, and what to do", U.cal_save_bad == DT_CAL_SAVE_HELD && says("Not saved") && says("Measured, but the jog was held") &&
+         says("Nothing is saved while the jog is held. The calibration works until you switch off. "
+              "To save it, let go of the jog, press REDO and measure the three parts again.") && !says("GitHub") && find_key("REDO", &kx, &ky));
+  expect("the picture kept as the cue came up is step 3, the measuring over, with one bar where the keys were", kept_says("STEP 3 OF 3") && kept_cue(DT_THEME_IDX));
+  shot_latch("let_go_cal_save");
+  shot("cal_not_saved_jog_held");
+  expect("the calibration is in use until the unit is switched off", dt_cal_ok() && cal_frequency0 == 1500000 && cal_frequency1 == 31000000);
+  int acts = sim.acted_n;
+  idle(3);
+  expect("the jog let go at last: that does nothing", U.view == V_CAL_DONE && sim.acted_n == acts && !key_wait_up);
+
+  // REDO, and the same again, the jog let go about a second after LET GO comes up: saved then
+  tap_key("REDO"); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN); tap_key("MEASURE");
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD);
+  cues = sim.cue_n; saves = sim.cue_saves;
+  for (int ms = 6900; ms <= 7000; ms += 100) {      // (twice: REDO from the Calibrated screen for the second)
+    calls = sim.flash_calls;
+    t0 = sim.us;
+    jog_at(2500, way[ms == 7000], ms - 2500);
+    tap_key("MEASURE");
+    step_end = sim.avg_on_us + sim.avg_took_us;
+    snprintf(b, sizeof b, "the jog pushed while the LOAD is measured and let go %.2f s after LET GO came up: the calibration is saved, beginning %.3f s after "
+             "the jog was let go", (sim.keys_up_us - sim.cue_us) / 1e6, (sim.flash_begin_us - sim.keys_up_us) / 1e6);
+    expect(b, U.view == V_CAL_DONE && !U.cal_save_bad && says("Calibrated") && sim.flash_calls == calls + 2 && get_properties(0) &&
+           sim.cue_us >= step_end && sim.keys_up_us > sim.cue_us + 300 * MS && sim.keys_up_us < sim.cue_us + 1900 * MS &&
+           sim.flash_begin_us >= sim.keys_up_us + 19 * MS && sim.flash_begin_us < sim.keys_up_us + 40 * MS && sim.flash_jog == 0 && !sim.cue_up && !cue_showing());
+    if (ms == 7000) break;
+    tap_key("REDO"); expect_view(V_CAL_STEP, -1);
+    attach(DEV_OPEN); tap_key("MEASURE");
+    attach(DEV_SHORT); tap_key("MEASURE");
+    attach(DEV_LOAD);
+  }
+  expect("LET GO came up for each of the two, and for nothing else", sim.cue_n == cues + 2 && sim.cue_saves == saves + 2);
+  expect("the jog is listened to after that: a hold right is the main key of the Calibrated screen", !key_wait_up);
+  antenna(14.2e6, 20, 60);
+  hold_right(); expect_view(V_CHECK, -1);
+  idle(2);
+  check_reading("the whole range of that calibration", 14.2e6, 1.20);
+
+  // A saved result is one write of the results sector. SAVE is taken with the jog let go, as every
+  // action is; a jog that goes down in the 20 ms after that stops the write.
+  tap_key("BAND"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(2);
+  tap_key("SAVE"); expect_view(V_SAVED, 0);
+  expect("20m, SAVE: one result saved", dt_saved_count() == 1);
+  calls = sim.flash_calls;
+  uint64_t results = golden_hash((const void *)RESULTS_ADDR, DT_RESULTS_SIZE);
+  sim_event(sim.us + 1 * MS, EV_KEYS, LV_KEY_RIGHT, 0);
+  int at = dt_saved_add();                            // what the SAVE key does
+  expect("a second one asked for as the jog goes down, read released once and held 5 ms later: nothing is written, and the one result is as it was",
+         at == 1 && dt_saved_count() == 1 && sim.flash_calls == calls && sim.key_read == LV_KEY_RIGHT &&
+         golden_hash((const void *)RESULTS_ADDR, DT_RESULTS_SIZE) == results);
+  sim_event(sim.us + 300 * MS, EV_KEYS, 0, 0);
+  run();
+  expect_view(V_SAVED, 0);
+
+  // After the console's `erase` nothing is saved until the unit is switched off (section 21). A
+  // calibration made then says so, and not that flash did not keep it
+  tap_key("MENU"); tap_text("Calibrate"); tap_text("HF all bands"); expect_view(V_CAL_STEP, -1);
+  int done = console_erase();
+  calls = sim.flash_calls;
+  attach(DEV_OPEN); tap_key("MEASURE");
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD); tap_key("MEASURE");
+  expect("erase, then a calibration: Not saved, with the reason, and nothing was written",
+         done == 1 && U.view == V_CAL_DONE && U.cal_save_bad == DT_CAL_SAVE_OFF && says("Not saved") && says("Measured, but saving is off") &&
+         says("The erase command cleared the saved data, and nothing is saved until you switch off and on. The calibration works until then.") &&
+         sim.flash_calls == calls && flash_blank(LV_FLASH_BASE, STORE_SIZE));
+  shot("cal_not_saved_erased");
+  antenna(14.2e6, 20, 60);
+  off_on();
+  expect("off and on: a new unit", U.view == V_MENU && U.sel == M_CAL && says("START HERE"));
+}
+
 static void t_eraser(void)
 {
   static const char *const said[2][4] = {
@@ -3362,10 +3688,10 @@ static void t_eraser(void)
 // of. This makes up N sequences of jog levels, and then N more with taps and
 // resting fingers among them, from fixed seeds, on whatever screen the ones
 // before have left the unit on, and holds every one of them to the rules:
-//  - nothing is done while the jog, as the firmware last read it, is held;
-//  - what a hold does, it does only when the jog has read released for 20 ms on
-//    end, and (where there are no taps) only if it was let go within 2 s of
-//    LET GO coming up;
+//  - nothing is done while the jog, as the firmware last read it, is held, nor
+//    before it has since read released for 20 ms on end;
+//  - what a hold does, it does (where there are no taps) only if the jog was
+//    let go within 2 s of LET GO coming up;
 //  - LET GO comes up only for a press read as held for 0.62 s, and is off the
 //    picture when all is over;
 //  - afterwards the jog is listened to again: with it let go for 2 s, a click
@@ -3421,7 +3747,8 @@ static void t_fuzz(long n, uint32_t seed, int taps)
   section(taps ? "41. Made-up presses, with taps among them" : "40. Made-up presses of the jog", SAVED_KEPT);
   sim.fz_rng = sim.salt ? seed ^ (uint32_t)sim.salt * 2654435761u : seed;     // --salt: other sequences
   int held0 = sim.acted_held, early0 = sim.acted_early, late0 = sim.acted_late, cue_early0 = sim.cue_early, hold_acts0 = sim.hold_acts, cues0 = sim.cue_n;
-  int lcd0 = sim.lcd_bad, flash0 = sim.flash_bad, boot0 = sim.bootloader;
+  int on0 = sim.acted_on;
+  int lcd0 = sim.lcd_bad, flash0 = sim.flash_bad, boot0 = sim.bootloader, jog0 = sim.flash_jog, saves0 = sim.cue_saves;
   long acts0 = sim.acted_n;
   for (long seq = 0; seq < n; seq++) {
     if (!sim.powered || seq % 25 == 0) {              // now and then from switch-on, with something else on PORT 1, a few screens in
@@ -3439,7 +3766,7 @@ static void t_fuzz(long n, uint32_t seed, int taps)
     int view = sim_view();
     if (view >= 0 && view < 32) begun_on |= 1u << view;
     int held = sim.acted_held, early = sim.acted_early, late = sim.acted_late, cue_early = sim.cue_early;
-    int lcd = sim.lcd_bad, flash = sim.flash_bad, boot = sim.bootloader;
+    int lcd = sim.lcd_bad, flash = sim.flash_bad, boot = sim.bootloader, jog = sim.flash_jog;
     sim.acted_held_s[0] = 0;
     sim.fz_n = 0; sim.fz_t0 = sim.us;
     uint64_t t = sim.us + (uint64_t)(fz_rand() % 1500) * MS + fz_rand() % 1000, rest_from = 0;
@@ -3505,6 +3832,7 @@ static void t_fuzz(long n, uint32_t seed, int taps)
     if (!taps && sim.acted_late != late) why = "a hold let go more than 2 s after LET GO came up was acted on";
     if (sim.cue_early != cue_early) why = "LET GO came up for a press read as held for less than 0.618 s";
     if (sim.lcd_bad != lcd || sim.flash_bad != flash || sim.bootloader != boot) why = "something was drawn off the panel, a flash rule was broken, or the unit restarted";
+    if (sim.flash_jog != jog) why = "an erase or a write was begun with the jog itself down for 5 ms or more";
     if (why) {
       if (bad++ < 5) { printf("  FAIL %s\n", why); fz_print(seq, view); }
       power_off();                                    // the next one starts from switch-on
@@ -3515,12 +3843,15 @@ static void t_fuzz(long n, uint32_t seed, int taps)
   for (int v = 0; v < 32; v++) screens += (begun_on >> v) & 1;
   printf("       %ld sequences from seed 0x%08X, begun on %d different screens; %ld times both directions at once, %ld times with USB being set up\n",
          n, (unsigned)seed, screens, both, usb);
-  printf("       LET GO came up %d times, %d holds were acted on, and the unit did something %ld times in all\n",
-         sim.cue_n - cues0, sim.hold_acts - hold_acts0, (long)sim.acted_n - acts0);
+  printf("       LET GO came up %d times (%d of them before a calibration was saved, the jog found held after its last step), "
+         "%d holds were acted on, and the unit did something %ld times in all\n",
+         sim.cue_n - cues0, sim.cue_saves - saves0, sim.hold_acts - hold_acts0, (long)sim.acted_n - acts0);
+  printf("       %d times an action begun with the jog let go was carried to its end after the jog was pushed in the 20 ms before its save\n",
+         sim.acted_on - on0);
   snprintf(b, sizeof b, "%ld made-up sequences%s: every one kept every rule", n, taps ? ", taps among them" : " of jog levels");
   expect(b, !bad);
   expect("never did the unit act while the jog, as it last read it, was held", sim.acted_held == held0);
-  expect("never did a hold act before the jog had read released for 19 ms", sim.acted_early == early0);
+  expect("never did it act, on a hold, a click or a tap, before the jog had read released for 19 ms", sim.acted_early == early0);
   if (!taps) expect("never was a hold acted on that was let go more than 2 s after LET GO came up", sim.acted_late == late0);
   expect("never did LET GO come up for a press read as held for less than 0.618 s", sim.cue_early == cue_early0);
   snprintf(b, sizeof b, "after every sequence the jog was listened to again (%ld times not), LET GO was off the picture (%ld times not), "
@@ -3528,6 +3859,8 @@ static void t_fuzz(long n, uint32_t seed, int taps)
   expect(b, !dead && !cue_left && !stuck);
   expect("the unit never stopped or restarted, drew nothing off the panel and broke no flash rule",
          !halts && sim.lcd_bad == lcd0 && sim.flash_bad == flash0 && sim.bootloader == boot0);
+  if (sim.flash_jog != jog0) printf("       first: %s\n", sim.flash_jog_s);
+  expect("and never began an erase or a write with the jog itself down for 5 ms or more, whatever it had last read of it", sim.flash_jog == jog0);
   // So that a run which made nothing happen does not pass for one in which nothing went wrong
   expect("and the sequences did what they are for: LET GO came up at least once in two of them, a hold was acted on in one of four, "
          "and they began on ten or more different screens", n < 2000 || (sim.cue_n - cues0 >= n / 2 && sim.hold_acts - hold_acts0 >= n / 4 && screens >= 10));
@@ -3595,8 +3928,9 @@ int main(int argc, char **argv)
   t_hold_edges();
   t_jog_wording();
   t_jog_turned();
+  t_save_held();
 
-  printf("35. Over the whole run\n");
+  printf("36. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);
@@ -3619,6 +3953,8 @@ int main(int argc, char **argv)
   expect("nor in Antenna Check", sim.unread[1][V_CHECK] > 0 && sim.unread[1][V_CHECK] <= 400 * MS);
   if (sim.flash_bad) printf("       first: %s\n", sim.flash_bad_s);
   expect("the firmware never broke a flash rule", sim.flash_bad == 0);
+  if (sim.flash_jog) printf("       first: %s\n", sim.flash_jog_s);
+  expect("and never began an erase or a write with the jog itself down for 5 ms or more, whatever it had last read of it", sim.flash_jog == 0);
   int wrote_out = 0, erased_out = 0;
   for (uint32_t s = 0; s < sizeof sim.flash_written; s++) {
     uint32_t a = LV_FLASH_BASE + s * LV_FLASH_SECTOR;
@@ -3630,9 +3966,10 @@ int main(int argc, char **argv)
   // Rule 1 of the plan's section 3, over every press of every section: sim_watch() looks each time the
   // firmware asks the board for anything
   printf("       %d times the unit did something that only an action does; the LET GO cue came up %d times\n", sim.acted_n, sim.cue_n);
+  printf("       %d times an action begun with the jog let go was carried to its end after the jog was pushed in the 20 ms before its save\n", sim.acted_on);
   if (sim.acted_held_s[0]) printf("       first: %s\n", sim.acted_held_s);
   expect("the unit never acted while the jog, as it last read it, was held", sim.acted_held == 0);
-  expect("no hold was acted on before the jog had read released for 19 ms", sim.acted_early == 0 && sim.hold_acts > 100);
+  expect("nor before the jog had read released for 19 ms: not on a hold, not on a click, not on a tap", sim.acted_early == 0 && sim.hold_acts > 100);
   expect("LET GO never came up for a press read as held for less than 0.618 s", sim.cue_early == 0);
   expect("nothing was drawn off the panel", sim.lcd_bad == 0);
 

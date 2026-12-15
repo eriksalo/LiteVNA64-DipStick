@@ -756,6 +756,19 @@ static void build_cal_done(const dt_model_t *m) {
     dt_rect(39, 50, 6, 18, T->warn);           // drawn "!" (the title font has no '!')
     dt_rect(39, 73, 6, 6, T->warn);
     dt_text(80, 40, &dt_font_title, T->warn, DT_LEFT, "Not saved");
+#ifdef DT_LITEVNA
+    if (m->cal_save_bad >= DT_CAL_SAVE_HELD) {  // the save was not begun: nothing is wrong with the flash
+      int held = m->cal_save_bad == DT_CAL_SAVE_HELD;
+      dt_text(80, 76, &dt_font_small, T->muted, DT_LEFT, held ? "Measured, but the jog was held" : "Measured, but saving is off");
+      wrap(18, 112, DT_W - 36, &dt_font_body, T->para, held ?
+           "Nothing is saved while the jog is held. The calibration works until you switch off. "
+           "To save it, let go of the jog, press REDO and measure the three parts again." :
+           "The erase command cleared the saved data, and nothing is saved until you switch off and on. "
+           "The calibration works until then.", 18);
+      soft_keys(m);
+      return;
+    }
+#endif
     dt_text(80, 76, &dt_font_small, T->muted, DT_LEFT, "Measured, but flash didn't keep it");
     wrap(18, 112, DT_W - 36, &dt_font_body, T->para,
 #ifdef DT_LITEVNA

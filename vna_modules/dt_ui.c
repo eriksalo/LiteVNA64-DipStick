@@ -1182,6 +1182,11 @@ static void dt_cal_advance(void) {
 #endif
   current_props._reserved = 0;               // a new calibration is never "imported"
   U.cal_save_bad = caldata_save(slot) != 0 || !caldata_verify(slot);
+#ifdef DT_LITEVNA
+  // The save was not begun: the jog stayed held, or the console's `erase` has switched saving off
+  if (lv_saves_off) U.cal_save_bad = DT_CAL_SAVE_OFF;
+  else if (lv_cal_save_held) U.cal_save_bad = DT_CAL_SAVE_HELD;
+#endif
   if (U.cal_save_bad) DT_LOG("cal save %d did not verify", slot);
   dt_go(V_CAL_DONE, 0);
 }

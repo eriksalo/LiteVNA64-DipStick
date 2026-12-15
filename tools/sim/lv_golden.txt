@@ -81,3 +81,6 @@ help_check 23dc23387f3efc68
 chart_note 0a777342ba3caa1c
 help_chart 88c1225ccd63ee35
 help_advanced dbfb0c5019c9486e
+let_go_cal_save 253a88ea56789b4f
+cal_not_saved_jog_held 0f9647979e4356ed
+cal_not_saved_erased b9383d74280a830a

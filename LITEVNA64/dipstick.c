@@ -183,7 +183,18 @@ static uint32_t checksum(const void *p, uint32_t len) {
   return v;
 }
 
+// No save is begun with the jog held: a fault while flash is erased or written restarts the chip,
+// and a restart with the jog held starts the processor's ROM loader (lv_input.c). A setting that
+// is not saved for that reason stays as it is in memory, and goes to flash with the next save.
+// Nor is anything saved once the console's `erase` has cleared the area (dipstick_erase_all): the
+// settings, results and calibration still in memory would be written back to it.
+static int key_is_up(void);                 // in lv_input.c
+static int key_await_up(void);
+static bool lv_cal_save_held;               // the last calibration was not saved because the jog stayed held (dt_ui.c asks)
+static bool lv_saves_off;                   // from the console's `erase` until the unit is switched off (dt_ui.c asks)
+
 static int config_save(void) {
+  if (lv_saves_off || !key_is_up()) return -1;
   config.magic = LV_MAGIC;
   config.checksum = checksum(&config, offsetof(config_t, checksum));
   return lv_flash_erase(CONFIG_ADDR, LV_FLASH_SECTOR) && lv_flash_write(CONFIG_ADDR, &config, sizeof config) ? 0 : -1;
@@ -202,6 +213,11 @@ static const properties_t *get_properties(int id) {
 static bool caldata_verify(int id) { return get_properties(id) != NULL; }
 static int caldata_save(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return -1;
+  // It follows a step that measured for seconds without reading the jog: LET GO, and 2 s to do so
+  lv_cal_save_held = false;
+  if (lv_saves_off) return -1;
+  lv_cal_save_held = !key_await_up();
+  if (lv_cal_save_held) return -1;
   current_props.magic = LV_MAGIC;
   current_props.checksum = checksum(&current_props, offsetof(properties_t, checksum));
   return lv_flash_erase(SLOT_ADDR(id), 0x2000) && lv_flash_write(SLOT_ADDR(id), &current_props, sizeof current_props) ? 0 : -1;
@@ -215,6 +231,7 @@ static int load_properties(int id) {
 static int dt_import_old_cal(void) { return 0; }    // nothing from another firmware to bring in
 
 static void dt_results_write(const void *buf) {
+  if (lv_saves_off || !key_is_up()) return;
   if (lv_flash_erase(RESULTS_ADDR, LV_FLASH_SECTOR)) lv_flash_write(RESULTS_ADDR, buf, DT_RESULTS_SIZE);
 }
 #define DT_SAVED_AREA ((const dt_saved_t *)RESULTS_ADDR)
@@ -748,11 +765,14 @@ void dipstick_screenshot(void) {
 // The console's `erase`: everything DipStick keeps in flash (before going back to another firmware),
 // and the part of the area set aside for the Antenna Guide (board.h), so that nothing of either is
 // left. 66 sectors: about 3 s, with USB and the watchdog served after each (lv_flash_erase).
-// 1: all of it reads back erased. 0: an erase failed. -1: not begun, because the jog is held.
+// The jog is asked once, before it begins, and not again in those 3 s.
+// 1: all of it reads back erased, and nothing is saved again until the unit is switched off, so
+// that it stays erased. 0: an erase failed. -1: not begun, because the jog is held.
 _Static_assert(LV_FLASH_BASE + STORE_SIZE <= LV_GUIDE_BASE, "the guide's area lies above DipStick's own saved data");
 int dipstick_erase_all(void) {
-  if (lv_keys()) return -1;                 // a fault now would restart the chip with the jog held
+  if (!key_is_up()) return -1;              // a fault now would restart the chip with the jog held
   int own = lv_flash_erase(LV_FLASH_BASE, STORE_SIZE);
   int guide = lv_flash_erase(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE);
+  if (own && guide) lv_saves_off = true;
   return own && guide;
 }

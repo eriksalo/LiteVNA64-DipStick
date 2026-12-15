@@ -39,7 +39,7 @@ void console_line(char *line)
     else if (streq(line, "capture")) dipstick_screenshot();
     else if (streq(line, "erase")) {
         int done = dipstick_erase_all();             // about 3 s
-        con_puts(done > 0 ? "erased; restart to begin afresh\r\n" :
+        con_puts(done > 0 ? "erased; nothing is saved until the unit is switched off and on\r\n" :
                  done < 0 ? "error: the jog is pressed; let go of it and send erase again\r\n" : "error: the erase failed\r\n");
     }
     else if (streq(line, "bootloader") || streq(line, "reset")) {

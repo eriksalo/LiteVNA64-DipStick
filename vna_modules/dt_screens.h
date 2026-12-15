@@ -153,6 +153,8 @@ typedef struct {
 
 #ifdef DT_LITEVNA
 #define DT_CAL_NO_READING 5    // cal_warn: the step got no reading at all and was not taken
+#define DT_CAL_SAVE_HELD  2    // cal_save_bad: the save was not begun, because the jog stayed held
+#define DT_CAL_SAVE_OFF   3    // cal_save_bad: nor here: nothing is saved after the console's `erase`
 #define DT_CAB_NO_READING 2    // cab_nocal: a sweep of Cable Check gave nothing
 #define DT_CX_NO_READING  6    // Coax Test's error, after the five in dt_ui.c: the same for one of its sweeps
 #endif

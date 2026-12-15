@@ -36,9 +36,11 @@
 //
 // "Let go" is the same everywhere: released for 20 ms on end (key_is_up). A
 // held jog that loses contact for a few milliseconds has not been let go. It is
-// asked before a hold is reported, before a jog that was given up on is
-// listened to again, and before a tap is taken (touch_check): a tap starts
-// things as a hold does, and must not do so with the jog held either.
+// asked before a click or a hold is reported, before a jog that was given up on
+// is listened to again, and before a tap is taken (touch_check): a tap starts
+// things as a hold does, and must not do so with the jog held either. Nor is a
+// save to flash begun with the jog held (dipstick.c asks key_is_up, and
+// key_await_up after a measurement in which the jog was not read).
 //
 // With the picture turned half a turn (Settings > Screen) the two holds change
 // places, as the two clicks do in dt_ui.c: the hold that selects is always the
@@ -53,12 +55,14 @@ static uint8_t key_hold_left;               // the hold last reported was the on
 static void key_cue(void);
 
 // Has the jog been let go? Takes KEY_DEBOUNCE_MS to say yes, less to say no.
+// (The time runs from after the first reading, so that reading too is the full time back.)
 static int key_is_up(void) {
-  for (uint32_t t0 = lv_ms(); !lv_keys();) {
-    if (lv_ms() - t0 >= KEY_DEBOUNCE_MS) return 1;
+  if (lv_keys()) return 0;
+  for (uint32_t t0 = lv_ms(); lv_ms() - t0 < KEY_DEBOUNCE_MS;) {
     lv_sleep_ms(5);
+    if (lv_keys()) return 0;
   }
-  return 0;
+  return 1;
 }
 
 // A hold has lasted KEY_HOLD_MS. k: every direction the jog read in that time
@@ -89,13 +93,28 @@ static uint16_t btn_check(void) {
   lv_sleep_ms(KEY_DEBOUNCE_MS);
   k = lv_keys();
   if (!k) return 0;
-  int now, seen = k;
-  for (uint32_t t0 = lv_ms(); (now = lv_keys()) != 0;) {
+  int seen = k;
+  for (uint32_t t0 = lv_ms(); lv_ms() - t0 < KEY_HOLD_MS;) {
+    int now = lv_keys();
     seen |= now;
-    if (lv_ms() - t0 >= KEY_HOLD_MS) return key_let_go(seen);
-    lv_sleep_ms(5);
+    if (now) lv_sleep_ms(5);
+    // Let go: a click. Contact lost for a moment is the same press still, and its time runs on:
+    // taken for a click, it would move the highlight under a hold, or save a setting with the jog held.
+    else if (key_is_up()) return (k & LV_KEY_RIGHT) ? EVT_UP : EVT_DOWN;
   }
-  return (k & LV_KEY_RIGHT) ? EVT_UP : EVT_DOWN;
+  return key_let_go(seen);
+}
+// Before something that must not begin with the jog held and that no press of the jog started: a
+// save after a measurement of some seconds, in which the jog is not read. If the jog is held now,
+// the LET GO cue is drawn and the jog gets the same 2 s to be let go. 0: it is still held; nothing
+// was begun, and nothing more is taken from the jog until it has been let go.
+static int key_await_up(void) {
+  if (key_is_up()) return 1;
+  key_cue();
+  for (uint32_t t0 = lv_ms(); lv_ms() - t0 < KEY_LETGO_MS; lv_sleep_ms(5))
+    if (key_is_up()) return 1;
+  key_wait_up = 1;
+  return 0;
 }
 // Take the jog as it reads now. One that is held as the unit starts is not a press: it starts
 // nothing, and nothing is taken from the jog until it has been let go.
