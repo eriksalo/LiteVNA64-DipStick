@@ -12,13 +12,19 @@ sources, sampling and screen driver are used here unchanged (`aether/`), and
 DipStick takes the place of AetherVNA's own screens. See
 [issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
 
-**Status: V0.1 has run on one real unit** (2026-12-12: a LiteVNA 64 labelled
+**Status: V0.1 has run on three real units.** The first (2026-12-12: a LiteVNA 64 labelled
 HW version 64-0.3.1, whose USB identity reports hardware revision 2, coming
-from stock firmware v1.4.10).
-It was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
+from stock firmware v1.4.10)
+was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
 the DipStick menu, and its owner went through the checks under *What to test
-first* and reported that it works. No measurements were compared against
-another instrument. Expect rough edges, and please report what you see, with
+first* and reported that it works. Two other owners have since
+[reported V0.1 working](https://github.com/HamRadioDude/NanoVNA-DipStick/pull/150),
+as sent to the DipStick project (commit `09e58ac`): on HW version 64-0.3
+(HF, VHF/UHF and LoRa/33cm calibrated, a 50 ohm load at SWR 1.00 at 915 MHz,
+settings kept) and on 64-0.3.2 (LoRa/33cm calibrated, SWR within 0.03 of
+MafiaVNA64 from 889 to 941 MHz; both use AetherVNA's hardware code; jog not
+tested). There is no report for 64-0.3.3. No measurements were compared against
+an independent instrument. Expect rough edges, and please report what you see, with
 the hardware version printed on the back of your unit.
 
 **Going back to the stock firmware failed on the one unit tried.** That unit
@@ -38,6 +44,10 @@ Windows; the jog and Settings > Firmware update do not need them.
 hardware revision 2 (AT32F403A processor, MS5351M and two MAX2871 signal
 sources, 24 MHz reference, 480 x 320 screen). Its notes say the wiring was
 not checked against any other revision or any other LiteVNA model (62, 67).
+The units labelled 64-0.3 and 64-0.3.1 both report revision 2. Read it with
+`lv_flash.py info` while the stock firmware runs: in the bootloader it reads 0.
+`lv_flash.py` shows the revision but does not check it or the model, and
+NanoVNA V2 types have the same bootloader USB id.
 This port drives exactly the same pins, so the same limit applies.
 
 ## What works differently from the H4
@@ -124,8 +134,13 @@ and shows the option bytes and facts about the bootloader, with a read-only
 `dump` console command.
 
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
-uses for the same purpose. Where the stock firmware keeps its own settings
-is outside that area and DipStick never writes there.
+uses for the same purpose.
+Saving in DipStick can overwrite calibrations saved by AetherVNA or MafiaVNA64;
+one owner lost one that way. The stock firmware reads settings at 0x080FF800,
+which DipStick never writes. Whether stock also needs something in DipStick's
+area is not known; DipStick's author
+[suggests it](https://github.com/HamRadioDude/NanoVNA-DipStick/pull/150#issuecomment-7715738943)
+as one possible cause of the failed return to stock.
 
 ### If something goes wrong
 
