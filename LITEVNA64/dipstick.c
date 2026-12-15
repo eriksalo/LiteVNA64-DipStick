@@ -525,7 +525,19 @@ static void centred(int y, const char *s, uint16_t fg, int scale) {
 }
 
 static void cross(int x, int y, uint16_t c) { lv_fill(x - 16, y - 1, 33, 3, c); lv_fill(x - 1, y - 16, 3, 33, c); }
-// Three targets on the upright screen: top left, top right, bottom left. The jog skips.
+// Touch calibration waits for the finger to lift. 0: the jog was read first, or the panel still
+// reads touched after 5 s (stuck, or squeezed by its case). Touch calibration is then left with
+// nothing changed: no wait here is without an end.
+#define TOUCH_CAL_LIFT_MS 5000
+static int touch_cal_lifted(void) {
+  int ra, rb;
+  for (uint32_t t0 = lv_ms(); lv_touch_raw(&ra, &rb); lv_sleep_ms(10))
+    if (lv_keys() || lv_ms() - t0 >= TOUCH_CAL_LIFT_MS) return 0;
+  return 1;
+}
+// Three targets on the upright screen: top left, top right, bottom left. The jog, read at any
+// moment of it, leaves the touch map as it was. (The wait for a touch on a cross has no end of
+// its own: the jog ends it.)
 static void ui_touch_cal_exec(void) {
   static const int16_t tx[3] = {40, 280, 40}, ty[3] = {60, 60, 420};
   int raw[3][2];
@@ -534,19 +546,18 @@ static void ui_touch_cal_exec(void) {
   centred(236, "Touch the centre of each yellow cross", C_TEXT, 1);
   centred(252, "with a fingernail or a stylus.", C_TEXT, 1);
   centred(284, "Jog left or right: leave it as it was", C_MUTED, 1);
-  while (lv_keys()) lv_sleep_ms(10);
-  {
-    // Opened by a tap on its Settings row: wait for that finger to lift, or the
-    // first cross is taken from where the row was (the jog still skips)
-    int ra, rb;
-    while (lv_touch_raw(&ra, &rb) && !lv_keys()) lv_sleep_ms(10);
-    lv_sleep_ms(150);
-  }
+  // Opened by a hold or a tap, so the jog has been let go. One that reads held all the same has 2 s
+  for (uint32_t t0 = lv_ms(); lv_keys(); lv_sleep_ms(10))
+    if (lv_ms() - t0 >= KEY_LETGO_MS) goto out;
+  // Opened by a tap on its Settings row: wait for that finger to lift, or the
+  // first cross is taken from where the row was
+  if (!touch_cal_lifted()) goto out;
+  lv_sleep_ms(150);
   for (int s = 0; s < 3; s++) {
     cross(tx[s], ty[s], C_ACCENT);
     int held = 0, x = 0, y = 0;
     while (held < 8) {
-      if (lv_keys()) { while (lv_keys()) lv_sleep_ms(10); goto out; }
+      if (lv_keys()) goto out;
       int ra, rb;
       if (lv_touch_raw(&ra, &rb)) {
         if (held && (abs(ra - x) > 120 || abs(rb - y) > 120)) held = 0;
@@ -556,8 +567,7 @@ static void ui_touch_cal_exec(void) {
     }
     raw[s][0] = x; raw[s][1] = y;
     cross(tx[s], ty[s], C_GOOD);
-    int ra, rb;
-    while (lv_touch_raw(&ra, &rb)) lv_sleep_ms(10);
+    if (!touch_cal_lifted()) goto out;
     lv_sleep_ms(150);
   }
   {
@@ -580,8 +590,8 @@ static void ui_touch_cal_exec(void) {
     }
   }
 out:
-  key_wait_up = lv_keys() != 0;
-  touch_settle();                           // a finger still on a cross is not a tap on the screen that comes back
+  key_wait_up = 1;                          // a jog that ended this is not a press on the screen that comes back
+  touch_settle();                           // nor is a finger still on a cross a tap there
   request_to_redraw(REDRAW_ALL);
 }
 

@@ -2283,6 +2283,50 @@ static void t_touch_faults(void)
   expect("and after it a tap on MENU opens the menu", U.view == V_MENU && U.sel == M_SETTINGS);
   tap_text("Settings");
   expect("and the next tap acts once: Settings opens, and nothing in it is changed", U.view == V_SETTINGS && U.sel == 0 && DT_THEME_IDX == 0);
+
+  // A panel that reads touched for good (stuck, or squeezed by its case) must not keep the unit
+  // in touch calibration for good. Opened by a tap that never lifts: given up after 5 s. (And the
+  // tap that opened it is given 2 s more to lift, as every tap is: dt_touch_wait_up_or_cmd.)
+  char b[300];
+  uint64_t map = golden_hash(&config, sizeof config);
+  long calls = sim.flash_calls;
+  if (!find_text("Touch calibration", 0, &x, &y)) nothing_says("Touch calibration");
+  uint64_t t0 = sim.us;
+  touch_at(T_GAP, x, y, 14000);
+  run_until(t0 + 1500 * MS);                        // (the turn of the main loop that takes the tap ends when touch calibration is left)
+  snprintf(b, sizeof b, "a finger that comes down on Touch calibration and stays: the crosses' screen comes up, and Settings is back %.2f s after the finger came down, "
+           "the finger still there; nothing is changed", (sim.us - t0 - T_GAP * MS) / 1e6);
+  expect(b, port_said("Touch the centre of each yellow cross") && U.view == V_SETTINGS && U.sel == S_TOUCH && sim.touch &&
+         sim.us > t0 + (T_GAP + 7000) * MS && sim.us < t0 + (T_GAP + 8000) * MS && sim.flash_calls == calls && golden_hash(&config, sizeof config) == map);
+  run();
+  expect("that finger, when it lifts at last, was no tap on anything", U.view == V_SETTINGS && U.sel == S_TOUCH && sim.flash_calls == calls);
+  // The same on a cross: touched, it turns green, and the finger never lifts
+  t0 = sim.us;
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD);
+  touch_at(2500, 40, 60, 14000);
+  run_until(t0 + 2000 * MS);
+  snprintf(b, sizeof b, "touch calibration by the jog, and a finger that comes down on the first cross and stays: Settings is back %.2f s after it came down, "
+           "the finger still there; nothing is changed", (sim.us - t0 - 2500 * MS) / 1e6);
+  expect(b, U.view == V_SETTINGS && U.sel == S_TOUCH && sim.touch && sim.us > t0 + (2500 + 5000) * MS && sim.us < t0 + (2500 + 6000) * MS &&
+         sim.flash_calls == calls && golden_hash(&config, sizeof config) == map);
+  run();
+  expect("nor was that one a tap", U.view == V_SETTINGS && U.sel == S_TOUCH && sim.flash_calls == calls);
+  // The screen says the jog leaves the map as it was. So does a click that begins and ends while
+  // the finger is still on the third cross, which has turned green by then
+  t0 = sim.us;
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD);
+  touch_three_crosses(2500);
+  jog_at(2500 + 3000 + 250, LV_KEY_LEFT, T_CLICK);
+  run();
+  expect("touch calibration, the three crosses touched, and a click of the jog while the finger is still on the third: nothing is written, and the map is as it was",
+         U.view == V_SETTINGS && U.sel == S_TOUCH && sim.flash_calls == calls && golden_hash(&config, sizeof config) == map &&
+         sim.keys_down_us > sim.touch_since + 200 * MS && sim.keys_up_us < sim.touch_since + 500 * MS);
+  // And with nothing in the way it still saves
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD);
+  touch_three_crosses(2500);
+  run();
+  expect("touch calibration with the jog left alone: the map is saved", U.view == V_SETTINGS && sim.flash_calls == calls + 2 &&
+         ((const config_t *)CONFIG_ADDR)->touch_ax == config.touch_ax);
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 }
 

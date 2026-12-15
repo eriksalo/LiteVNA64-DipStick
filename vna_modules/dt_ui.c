@@ -1782,10 +1782,12 @@ static void dt_kp_enter(uint32_t unit) {
   dt_tune_apply();
 }
 
+#ifndef DT_LITEVNA
 // Wait until nothing touches the screen
 static void dt_touch_wait_up(void) {
   while (touch_check() != EVT_TOUCH_NONE) chThdSleepMilliseconds(10);
 }
+#endif
 // After a tap has been handled. A console command waiting for this thread ends the wait: with a
 // touch sent over USB, the `release` that lifts it may be queued behind that command (issue #93).
 // Nothing acts on a touch that is still down, only on a new press, so leaving early is safe.
@@ -1802,7 +1804,9 @@ static void dt_touch_calibrate(void) {
   // Started by a tap, the finger is still on the row: let it lift first, or the
   // routine takes that same tap as its first point and shows only the second
   // (issue #19)
+#ifndef DT_LITEVNA                 // (that port's routine waits for the lift itself, and for 5 s at most)
   dt_touch_wait_up();
+#endif
   ui_touch_cal_exec();    // turns the screen to landscape and back (ui.c)
 }
 
