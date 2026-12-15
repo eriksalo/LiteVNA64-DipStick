@@ -1743,10 +1743,12 @@ static void t_settings(void)
   expect("turned, a click right moves the highlight up", U.sel == S_SCREEN - 1);
   click_left();
   expect("and a click left moves it down", U.sel == S_SCREEN);
+  // The holds change places as the clicks do: select is the hold towards the right of the picture,
+  // which is now the jog's left. (Until V0.2 the holds stayed where they were. More in section 33.)
+  hold_left();
+  expect("turned, holding left is select: the picture turns back", U.view == V_SETTINGS && sim.rot_alt == 0);
   hold_right();
-  expect("holding right is still select: the picture turns back", sim.rot_alt == 0);
-  hold_right();
-  expect("and round again", sim.rot_alt == 1);
+  expect("upright, holding right is select: and round again", U.view == V_SETTINGS && sim.rot_alt == 1);
   tap_text("About"); expect_view(V_ABOUT, -1);      // touch follows the turned picture
   tap_key("BACK"); expect_view(V_SETTINGS, S_ABOUT);
   off_on();
@@ -3120,6 +3122,57 @@ static void t_hold_edges(void)
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 }
 
+// With the picture turned half a turn (Settings > Screen) the jog's two directions change places,
+// so that each still does what the picture shows on that side. dt_ui.c turns the clicks; the port
+// turns the holds (key_let_go() in lv_input.c). Settings > Jog direction is something else: it
+// swaps the two clicks and leaves the holds alone.
+static int click_went(void (*click)(void))            // +1: the highlight went one row down the list; -1: one row up
+{
+  int from = U.sel;
+  click();
+  int by = (U.sel - from + S_COUNT) % S_COUNT;
+  return by == 1 ? 1 : by == S_COUNT - 1 ? -1 : 0;
+}
+static const char *hold_did(void (*hold)(void))       // on the Theme row of Settings
+{
+  int theme = DT_THEME_IDX;
+  hold();
+  return U.view == V_SETTINGS && DT_THEME_IDX != theme ? "select" : U.view == V_MENU && DT_THEME_IDX == theme ? "back" : "?";
+}
+static void t_jog_turned(void)
+{
+  section("33. The jog with the picture turned, and with its direction reversed", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  printf("       what each does:           click right  click left   hold right   hold left\n");
+  for (int turned = 0; turned < 2; turned++)
+    for (int reversed = 0; reversed < 2; reversed++) {
+      char b[240];
+      const char *is = turned ? "turned" : "upright", *jog = reversed ? "reversed" : "normal";
+      // Into Settings and through its rows by touch, which follows the picture whichever way up it is
+      tap_text("Settings"); expect_view(V_SETTINGS, S_THEME);
+      if (((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) != 0) != turned) tap_text("Screen");
+      if (((DT_CFG_FLAGS & DT_FLAG_JOG_REV) != 0) != reversed) tap_text("Jog direction");
+      snprintf(b, sizeof b, "picture %s, jog direction %s", is, jog);
+      expect(b, U.view == V_SETTINGS && sim.rot_alt == turned && ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) != 0) == turned &&
+             ((DT_CFG_FLAGS & DT_FLAG_JOG_REV) != 0) == reversed);
+      int right = click_went(click_right), left = click_went(click_left);
+      for (int i = 0; i < S_COUNT && U.sel != S_THEME; i++) { if (right < 0) click_right(); else click_left(); }
+      expect_view(V_SETTINGS, S_THEME);
+      const char *hold_r = hold_did(hold_right);
+      if (U.view == V_MENU) tap_text("Settings");
+      const char *hold_l = hold_did(hold_left);
+      if (U.view != V_MENU) tap_key("MENU");
+      expect_view(V_MENU, M_SETTINGS);
+      printf("       %-8s jog %-12s  %-12s %-12s %-12s %s\n", is, jog, right > 0 ? "down" : right < 0 ? "up" : "?", left > 0 ? "down" : left < 0 ? "up" : "?", hold_r, hold_l);
+      // The side of the picture a physical direction is on: its own when upright, the other when turned
+      snprintf(b, sizeof b, "%s, jog %s: a click %s moves down the list and a click %s up", is, jog, turned != reversed ? "left" : "right", turned != reversed ? "right" : "left");
+      expect(b, right == (turned != reversed ? -1 : 1) && left == -right);
+      snprintf(b, sizeof b, "%s, jog %s: holding %s selects and holding %s goes back: right and left as the picture shows them", is, jog,
+               turned ? "left" : "right", turned ? "right" : "left");
+      expect(b, !strcmp(turned ? hold_l : hold_r, "select") && !strcmp(turned ? hold_r : hold_l, "back"));
+    }
+}
+
 //------------------------------------------------------------------------------
 // Made-up presses (--fuzz N). The sections above try the cases someone thought
 // of. This makes up N sequences of jog levels, and then N more with taps and
@@ -3351,8 +3404,9 @@ int main(int argc, char **argv)
   t_kept_held();
   t_tap_held();
   t_hold_edges();
+  t_jog_turned();
 
-  printf("33. Over the whole run\n");
+  printf("34. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);

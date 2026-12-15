@@ -9,8 +9,9 @@
  * Of the board it uses lv_keys(), lv_touch_raw(), lv_ms() and lv_sleep_ms()
  * (board.h) and nothing else. The file that includes it supplies the event
  * names of NanoVNA-D (EVT_..., OP_...), `operation_requested`, the touch map
- * in `config`, and key_cue(), which draws the LET GO cue on the screen in use
- * and sees to it that the next redraw takes it away.
+ * in `config`, `rot_alt` (the picture is turned half a turn), and key_cue(),
+ * which draws the LET GO cue on the screen in use and sees to it that the next
+ * redraw takes it away.
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
@@ -38,6 +39,10 @@
 // asked before a hold is reported, before a jog that was given up on is
 // listened to again, and before a tap is taken (touch_check): a tap starts
 // things as a hold does, and must not do so with the jog held either.
+//
+// With the picture turned half a turn (Settings > Screen) the two holds change
+// places, as the two clicks do in dt_ui.c: the hold that selects is always the
+// one towards the right of the picture.
 //------------------------------------------------------------------------------
 #define KEY_DEBOUNCE_MS 20
 #define KEY_HOLD_MS     600
@@ -70,7 +75,7 @@ static uint16_t key_let_go(int k) {
     else if (!up) { up = 1; up0 = lv_ms(); }
     else if (lv_ms() - up0 >= KEY_DEBOUNCE_MS) {
       key_wait_up = 0;
-      key_hold_left = k == LV_KEY_LEFT;
+      key_hold_left = (k == LV_KEY_LEFT) != (rot_alt != 0);   // "left" as the picture shows it: dt_ui.c turns the clicks the same way
       return EVT_BUTTON_SINGLE_CLICK;
     }
     lv_sleep_ms(5);

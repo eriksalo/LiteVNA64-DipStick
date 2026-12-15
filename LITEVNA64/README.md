@@ -55,8 +55,10 @@ This port drives exactly the same pins, so the same limit applies.
   taken while the jog is held, only once it has been let go, if the finger
   is still there. (Sweeps carry on behind a jog that stays held, and the
   picture follows them; the band last picked with the arrows is saved only
-  after the jog has been let go.) Holding does not repeat. Everything is
-  also on the touch screen.
+  after the jog has been let go.) Holding does not repeat. With the picture
+  turned (Settings > Screen) right and left are those of the picture as you
+  then see it, for clicks and holds alike. Everything is also on the touch
+  screen.
 - **Touch works from the first start** with the touch map AetherVNA measured
   on its unit. If taps land off, run Settings > Touch calibration.
 - **Which way up:** the first start puts the top of the picture at what is
@@ -245,7 +247,7 @@ no SWR to give reads HI.
 1. It starts and shows the main menu the right way up, colours right (yellow
    on black), text not mirrored.
 2. Touch lands where you tap; a click of the jog moves, and a hold selects
-   or goes back once the jog is let go (items 14 to 17).
+   or goes back once the jog is let go (items 14 to 18).
 3. Calibrate HF (OPEN, SHORT, LOAD), then Antenna Check on a known antenna or
    a 50 ohm load (SWR close to 1.0) and an open port (SWR off the scale).
 4. The same on VHF/UHF, where the second pair of signal sources takes over
@@ -305,6 +307,12 @@ likewise run only in the simulator:
     the highlight must never move before LET GO shows. (A jog that loses
     contact under a steady hold would read as a click, and the hold that
     follows would then select the wrong row. Say so if you see it.)
+18. Settings > Screen, to turn the picture, and turn the unit to match. A
+    click towards the right of the picture as you now see it moves down the
+    list; a hold that way selects; a hold towards the left of the picture
+    goes back. LET GO shows along the bottom of the turned picture, the
+    right way up. Settings > Jog direction swaps the two clicks and leaves
+    the holds as they are. Turn the picture back afterwards.
 
 Do not try switching on with the jog held to one side: on this board that
 starts the ROM loader, not DipStick (blank screen; switch off, unplug USB
