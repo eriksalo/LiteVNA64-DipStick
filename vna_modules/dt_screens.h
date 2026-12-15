@@ -5,6 +5,9 @@
  */
 #pragma once
 #include "dt_gfx.h"
+#ifdef DT_GUIDE
+#include "dt_guide.h"
+#endif
 
 typedef struct {
   const char *name;
@@ -28,6 +31,9 @@ enum {
   DT_SCR_CABLE,        // cable length, loss and far end
   DT_SCR_HELP,         // help text for a screen (note), paragraphs split by '\n'
   DT_SCR_COAXT,        // Coax Test: length, open, short, Z0 and VF
+#ifdef DT_GUIDE
+  DT_SCR_GUIDE,        // a step of the Antenna Guide (dt_guide.h)
+#endif
 };
 
 enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
@@ -151,6 +157,9 @@ typedef struct {
   const char *version;
 #ifdef DT_LITEVNA
   const char *build_id;        // which build exactly, as lv_flash.py prints it for the file; NULL if the build did not say
+#endif
+#ifdef DT_GUIDE
+  const struct gd_view *guide; // the Antenna Guide's step and state (dt_guide.h); also set while it borrows the calibration step's drawing
 #endif
 } dt_model_t;
 

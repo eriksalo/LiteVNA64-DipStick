@@ -44,7 +44,11 @@ void lcd_set_flip(bool flip);
 #define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
-enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV };
+enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV
+#ifdef DT_GUIDE
+  , V_GUIDE                        // the Antenna Guide: every one of its screens (dt_guide.c)
+#endif
+};
 
 // Main menu entries
 // Cable Check coax types: velocity factor (typical; foam and solid versions differ)
@@ -75,7 +79,11 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 
 // The main menu holds what a first-time user needs. Charts and tests that go deeper sit one
 // level down, under Advanced, so new ones never crowd the first screen.
-enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
+enum {
+#ifdef DT_GUIDE
+  M_GUIDE,                         // first: where someone new begins
+#endif
+  M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
 #define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
 #define DT_FV2_VERSION "V0.17"    // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
@@ -270,9 +278,16 @@ static void dt_tune_leave(void);
 static int dt_sd_restore(uint8_t mark);
 static float dt_cx_len_m(void);
 static bool dt_cx_vf_ok(void);
+#ifdef DT_GUIDE
+static GD_API void gd_leave(void);
+static GD_API void gd_drawn(void);
+#endif
 static void dt_go(uint8_t view, uint8_t sel) {
   if (view != U.view) DT_LOG("view %d -> %d", U.view, view);
   if (U.view == V_TUNE && view != V_TUNE && view != V_KEYPAD && view != V_HELP) dt_tune_leave();   // keypad and help stay in Tune Mode
+#ifdef DT_GUIDE
+  if (U.view == V_GUIDE && view != V_GUIDE && view != V_HELP) gd_leave();   // (its help page stays in the guide)
+#endif
   U.cab_pick = 0;
   U.vf_edit = 0;
   U.about_taps = 0;
@@ -407,10 +422,17 @@ static void dt_saved_text(char *t, const dt_saved_t *r) {
   dt_fmt_fixed(p, r->f_dip / 1e6f, r->f_dip >= 100000000 ? 2 : 3);
 }
 
+#ifdef DT_GUIDE
+#include "dt_guide.c"              // the Antenna Guide's steps and flow
+#endif
+
 //------------------------------------------------------------------------------
 // Model building
 //------------------------------------------------------------------------------
 static const char *const dt_menu_notes[] = {
+#ifdef DT_GUIDE
+  "New here: open Antenna Guide. It asks what you have, measures it and says what it found.",
+#endif
   "Big SWR at your target, best SWR, 2:1 width and a trim hint for the chosen band.",
   "Best SWR in every band of a group, one sweep each. Good for multiband antennas.",
   "One frequency, live: SWR, impedance and L or C. For adjusting a tuner, a whip or a match.",
@@ -439,6 +461,9 @@ _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one not
 #endif
 static const char *dt_help_text(uint8_t view) {
   switch (view) {
+#ifdef DT_GUIDE
+  case V_GUIDE:    return gd_help_page;
+#endif
 #ifdef DT_LITEVNA
   // Nothing in DipStick restarts this unit into its bootloader: the page says how a file is sent
   case DT_HELP_FW: return "#FIRMWARE UPDATE\nA firmware file is sent from a computer over USB. Nothing on these screens starts that: it is done with the power switch and the jog.\n"
@@ -528,8 +553,15 @@ static void dt_build_model(void) {
     M.help = 0;
     dt_set_keys("BACK", NULL, NULL, NULL);
     break;
+#ifdef DT_GUIDE
+  case V_GUIDE: gd_model(); break;
+#endif
   case V_MENU: {
-    static const char *const labels[M_COUNT] = {"Antenna Check", "Multi-band Scan", "Tune Mode", "SWR Chart", "Cable Check",
+    static const char *const labels[M_COUNT] = {
+#ifdef DT_GUIDE
+                                                "Antenna Guide",
+#endif
+                                                "Antenna Check", "Multi-band Scan", "Tune Mode", "SWR Chart", "Cable Check",
                                                 "Saved Results", "Calibrate", "Advanced", "Settings"};
     bool any_cal = dt_own_cal();                   // starters alone still say START HERE
     M.screen = DT_SCR_MENU; M.title = "MAIN MENU"; M.numbered = 1;
@@ -551,10 +583,18 @@ static void dt_build_model(void) {
 #ifdef DT_FV2
     if (dt_owner[0]) M.owner = dt_owner;
 #endif
+#ifdef DT_GUIDE
+    // With the guide a new unit begins there and not at Calibrate: no START HERE, no NO CAL in the
+    // status bar while no range is calibrated, and every row keeps its own note
+    M.items[M_GUIDE].value = "identify, tune";
+    if (!any_cal) { M.items[M_CAL].value = "none yet"; M.items[M_CAL].value_warn = 0; M.cal = -1; }
+    M.note = dt_menu_notes[U.sel < M_COUNT ? U.sel : 0];
+#else
     M.note = !any_cal ? (dt_any_cal_slot() >= 0
                           ? "Starter calibrations let you measure now, roughly. Calibrate with your kit for real accuracy: about a minute per range."
                           : "No calibration saved yet. Start with Calibrate: it takes about a minute and you only do it once.")
                       : dt_menu_notes[U.sel < M_COUNT ? U.sel : 0];
+#endif
     dt_set_keys("BACK", "UP", "DOWN", "OPEN");
     break;
   }
@@ -994,6 +1034,9 @@ static void dt_render(void) {
   if (dt_dbg_trace) dt_dbg_trace--;
 #endif
   U.dirty = false;
+#ifdef DT_GUIDE
+  if (U.view == V_GUIDE) gd_drawn();               // a tap on a new guide screen is taken a moment after this
+#endif
 }
 
 bool dt_ui_draw(uint16_t redraw) {
@@ -1068,7 +1111,11 @@ static void dt_install_starters(void) {
 void dt_ui_enter(void) {
   U.active = true;
   dt_apply_rotation();
+#ifdef DT_GUIDE
+  dt_go(V_MENU, dt_own_cal() ? M_CHECK : M_GUIDE); // first run: point at the Antenna Guide
+#else
   dt_go(V_MENU, dt_own_cal() ? M_CHECK : M_CAL);   // first run: point at Calibrate
+#endif
 }
 
 void dt_ui_start(void) {
@@ -1533,6 +1580,9 @@ static void dt_cal_leave(void) {
 
 static void dt_back(void) {
   switch (U.view) {
+#ifdef DT_GUIDE
+    case V_GUIDE:     gd_back(); break;
+#endif
 #ifdef DT_LITEVNA
     // As the menu's first row does it: with the band's own range and calibration. What is being
     // swept may be something else by now: a calibration's range, or the band left for another.
@@ -1542,7 +1592,7 @@ static void dt_back(void) {
 #endif
     case V_CHECK:     dt_go(V_MENU, M_CHECK); break;
     case V_MULTI:     dt_go(V_MENU, M_MULTI); break;
-    case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, 0); break;
+    case V_GROUPS:    dt_go(dt_band >= 0 ? V_CHECK : V_MENU, dt_band >= 0 ? 0 : M_CHECK); break;   // (the menu row it was opened from)
     case V_BANDS:     dt_go(V_GROUPS, U.group); break;
     case V_CAL_SETUP: dt_go(V_MENU, M_CAL); break;
     case V_CAL_STEP:
@@ -1852,8 +1902,14 @@ static void dt_select(void) {
   switch (U.view) {
   case V_HELP: dt_back(); break;
   case V_CABLE_TBL: dt_back(); break;
+#ifdef DT_GUIDE
+  case V_GUIDE: gd_choose(); break;
+#endif
   case V_MENU:
     switch (U.sel) {
+#ifdef DT_GUIDE
+      case M_GUIDE:    gd_open(); break;
+#endif
       case M_CHECK:    if (dt_band >= 0) dt_open_check(); else dt_go(V_GROUPS, 0); break;
       case M_MULTI:    dt_multi_reset(); dt_go(V_MULTI, 0); dt_multi_scan(); break;
       case M_TUNE:     dt_tune_open(); break;
@@ -1953,6 +2009,9 @@ static void dt_select(void) {
 }
 
 static void dt_move(int dir) {
+#ifdef DT_GUIDE
+  if (U.view == V_GUIDE) { gd_move(dir); return; }
+#endif
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
   if (U.view == V_COAXT) {                         // jog sets the real length
     if (U.cx_step != 0) return;
@@ -2005,6 +2064,9 @@ static void dt_move(int dir) {
 // Soft key k pressed on the current view
 static void dt_key(int k) {
   switch (U.view) {
+#ifdef DT_GUIDE
+  case V_GUIDE: gd_key(k); break;
+#endif
   case V_CHECK:                                    // MENU, down, BAND or CLEAR, up, SAVE or CAL
     if (k == 0) dt_go(V_MENU, M_CHECK);
     if (k == 1) dt_band_step(-1);
@@ -2165,6 +2227,9 @@ static void dt_help_open(void) {
 static void dt_touch(int lx, int ly) {
   int x, y;
   dt_touch_to_portrait(lx, ly, &x, &y);
+#ifdef DT_GUIDE
+  if (U.view == V_GUIDE && gd_touch(x, y)) return;   // first: while the guide measures, a tap anywhere only stops it
+#endif
   if (y < DT_STATUS_H && x < DT_W / 2) { dt_help_open(); return; }   // tap the title: help
   if (y >= DT_KEYS_Y) {
     dt_build_model();                              // key layout for this view

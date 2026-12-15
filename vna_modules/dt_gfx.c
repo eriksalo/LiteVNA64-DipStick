@@ -58,6 +58,12 @@ void dt_gfx_begin(dt_color_t background) {
 
 int dt_gfx_prim_count(void) { return n_prims; }
 int dt_gfx_overflow(void)   { return overflow; }
+#ifdef DT_GUIDE
+void dt_gfx_usage(int used[3], int limit[3]) {
+  used[0] = n_prims; used[1] = n_points; used[2] = n_text;
+  limit[0] = max_prims; limit[1] = max_points; limit[2] = max_text;
+}
+#endif
 
 const char *dt_strdup(const char *s) {
   int len = strlen(s) + 1;

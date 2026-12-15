@@ -664,6 +664,10 @@ static void port_arrow(void) {
 }
 #endif
 
+#ifdef DT_GUIDE
+#include "dt_guide_scr.c"    // the Antenna Guide's screens
+#endif
+
 static void cal_header(const dt_model_t *m, int y, const char *right) {
   char b[48], *p;
   dt_hline(0, y, DT_W, 1, T->border);
@@ -678,6 +682,9 @@ static void build_cal_step(const dt_model_t *m) {
   char b[80], step[16];   // longest line: "Step 2 needs the SHORT. Check the part on PORT 1 and measure again." (68 with the NUL)
   port_arrow();
   char *p = cat(step, "STEP "); p = dt_fmt_uint(p, m->cal_step + 1); cat(p, " OF 3");
+#ifdef DT_GUIDE
+  if (m->guide) p[4] = '4';                          // the guide's calibration has a fourth reading, of the empty port
+#endif
   cal_header(m, 92, dt_strdup(step));
   p = cat(b, "Attach the "); cat(p, cal_part[m->cal_step]);
   dt_text(18, 126, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b));
@@ -714,6 +721,9 @@ static void build_cal_step(const dt_model_t *m) {
       dt_text(DT_W - 14, y + (rh - dt_font_small.height) / 2, &dt_font_small, T->muted, DT_RIGHT, "50 " OHM);
   }
   y += 18;
+#ifdef DT_GUIDE
+  if (m->guide && m->cal_warn) y -= 16;              // room under the box for the guide's legend line
+#endif
   if (m->cal_warn) {
     int bh = 86;
     dt_frame(14, y, DT_W - 28, bh, 2, T->warn);
@@ -747,6 +757,9 @@ static void build_cal_step(const dt_model_t *m) {
     dt_rect(27, y + 6, 2, 2, T->muted);
     dt_rect(27, y + 10, 2, 8, T->muted);
     wrap(50, y, DT_W - 68, &dt_font_body, T->muted,
+#ifdef DT_GUIDE
+         m->guide ? GD_CAL_NOTE :
+#endif
          "The parts are usually stamped O, S and L. A wrong part is caught at the next step.", 18);
   }
   soft_keys(m);
@@ -1411,7 +1424,11 @@ void dt_screen_build(const dt_model_t *m) {
     case DT_SCR_MENU:     status_bar(m); build_list(m, DT_MENU_ROW_H); build_owner(m); soft_keys(m); break;
     case DT_SCR_LIST:     status_bar(m); build_list(m, DT_LIST_ROW_H); soft_keys(m); break;
     case DT_SCR_CHECK:    status_bar(m); build_check(m); soft_keys(m); break;
-    case DT_SCR_CAL_STEP: build_cal_step(m); break;
+    case DT_SCR_CAL_STEP: build_cal_step(m);
+#ifdef DT_GUIDE
+      if (m->guide) gd_build_over(m->guide);
+#endif
+      break;
     case DT_SCR_CAL_DONE: build_cal_done(m); break;
     case DT_SCR_ABOUT:    build_about(m); break;
     case DT_SCR_TUNE:     status_bar(m); build_tune(m); soft_keys(m); break;
@@ -1420,5 +1437,8 @@ void dt_screen_build(const dt_model_t *m) {
     case DT_SCR_CABLE:    status_bar(m); build_cable(m); break;
     case DT_SCR_HELP:     status_bar(m); build_help(m); break;
     case DT_SCR_COAXT:    status_bar(m); build_coaxt(m); break;
+#ifdef DT_GUIDE
+    case DT_SCR_GUIDE:    status_bar(m); gd_build(m->guide); soft_keys(m); break;
+#endif
   }
 }

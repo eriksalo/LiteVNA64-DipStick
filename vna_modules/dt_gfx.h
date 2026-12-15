@@ -71,3 +71,6 @@ void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flu
 // Frame statistics (for tests)
 int dt_gfx_prim_count(void);
 int dt_gfx_overflow(void);
+#ifdef DT_GUIDE
+void dt_gfx_usage(int used[3], int limit[3]);   // primitives, point values, text bytes: in this frame, and at most
+#endif
