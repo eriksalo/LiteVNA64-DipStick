@@ -88,6 +88,16 @@ done
 for f in dt_screens dt_gfx dt_fonts; do
   ${CROSS}gcc $DT -c ../vna_modules/$f.c -o build/$f.o; OBJS="$OBJS build/$f.o"
 done
+# The guide's maths (vna_modules/dt_guide_math.c) is a file of its own, which the PC harness
+# (tools/sim/gm_test.c, built by tools/sim/check_lv.sh) compiles too. Both sides must get the same
+# numbers: single precision only (a double anywhere stops the build), no multiply and add fused
+# into one operation on one side and not on the other (-ffp-contract=off), and a square root that
+# is the processor's own instruction, not a call into the C library (-fno-math-errno: nothing here
+# reads errno).
+if [ $KIND = guide ]; then
+  ${CROSS}gcc $DT -Werror -Wdouble-promotion -Wfloat-conversion -ffp-contract=off -fno-math-errno -c ../vna_modules/dt_guide_math.c -o build/dt_guide_math.o
+  OBJS="$OBJS build/dt_guide_math.o"
+fi
 ${CROSS}gcc $CPU -T $LD -nostartfiles -Wl,--gc-sections -Wl,-Map=$OUT.map -specs=nano.specs -specs=nosys.specs -o $OUT.elf $OBJS -lm
 ${CROSS}objcopy -O binary $OUT.elf $OUT.bin
 ${CROSS}size $OUT.elf
@@ -101,6 +111,21 @@ CODE_END=$(sym _existing_code_end)
 echo "code before the guide ends at $(printf 0x%08X $CODE_END): $((0x08020000 - CODE_END)) bytes below 0x08020000"
 if [ $KIND = guide ]; then
   echo "guide: $(($(sym _guide_code_end) - CODE_END)) bytes of code after that, $(($(sym _guide_tables_end) - $(sym _guide_tables))) bytes of tables and screen texts after the other tables; its short texts are among the other strings"
+  # The maths: what its object holds, and how much of that the linker kept (it drops what nothing
+  # calls, and until the guide's flow calls the maths that is all of it). It may ask for nothing
+  # from outside itself: a function it asked for would be one of the maths library's, whose
+  # answers differ from machine to machine (sqrtf() too, if -fno-math-errno were dropped), or
+  # one of the compiler's helpers for double precision, which this processor has no
+  # instructions for. Its square roots are the processor's instruction, which rounds as the
+  # PC's does.
+  MATHS=$(${CROSS}size -A build/dt_guide_math.o | awk '$1 == ".guide_text" { c = $2 } $1 == ".guide_rodata" { t = $2 } $1 ~ /^\.(text|rodata|data|bss)/ { o += $2 } END { printf "%d bytes of code and %d of tables in its object (%d elsewhere)", c, t, o }')
+  KEPT=$(printf '%s\n' "$SYMS" | awk '$3 ~ /^gm_/ { n++ } END { printf "%d", n }')
+  echo "guide, its maths: $MATHS; $KEPT of its functions and tables are in the image"
+  WANTS=$(${CROSS}nm -u build/dt_guide_math.o | awk '{ printf "%s ", $2 }')
+  if [ -n "$WANTS" ]; then echo "compile.sh: the guide's maths asks for something from outside itself: $WANTS" >&2; rm -f $OUT.bin; exit 1; fi
+  if ${CROSS}objdump -d build/dt_guide_math.o | grep -q -e 'vfma' -e 'vfms' -e 'vfnm'; then
+    echo "compile.sh: the guide's maths holds a fused multiply and add (it must be compiled with -ffp-contract=off)" >&2; rm -f $OUT.bin; exit 1
+  fi
   if grep -q '^ \.text\.g[dp]_' $OUT.map; then echo "compile.sh: a guide function (gd_... or gp_...) lies among the code from before the guide: it lacks GD_FN" >&2; rm -f $OUT.bin; exit 1; fi
   # The guard word of the guide's stack frames and what is done when one is found changed (plan,
   # section 3, rule 6) must be dipstick.c's own: the C library's handler would call abort(). The
