@@ -20,7 +20,9 @@ the DipStick menu, and its owner went through the checks under *What to test
 first* and reported that it works. No measurements were compared against
 another instrument. Expect rough edges, and please report what you see, with
 the hardware version printed on the back of your unit. The source here now
-builds V0.2-m0, which has not run on a unit yet.
+builds V0.2-m0. What V0.2-m0 changes is listed under *What to test first*
+from item 6 on; as this source stands, all of that has run only in the PC
+simulator. Settings > About shows which build a unit runs (*Install*, step 4).
 
 **Going back to the stock firmware failed on the one unit tried.** That unit
 is labelled HW version 64-0.3.1. Stock v1.4.10 (`liteVNA64-260713.bin`) was
@@ -55,7 +57,14 @@ This port drives exactly the same pins, so the same limit applies.
   taken while the jog is held, only once it has been let go, if the finger
   is still there. (Sweeps carry on behind a jog that stays held, and the
   picture follows them; the band last picked with the arrows is saved only
-  after the jog has been let go.) Holding does not repeat. With the picture
+  after the jog has been let go.) A click, too, counts only once the jog
+  has read let go for 20 ms, so a jog that loses contact for a moment under
+  a steady hold stays one hold. **Nothing is saved while the jog is held:**
+  a calibration whose last part was measured with the jog held shows LET GO,
+  and if the jog stays held it ends on "Not saved" (the calibration works
+  until the unit is switched off; REDO measures it again). A setting changed
+  with the jog held is saved with the next thing that is saved.
+  Holding does not repeat. With the picture
   turned (Settings > Screen) right and left are those of the picture as you
   then see it, for clicks and holds alike. Everything is also on the touch
   screen.
@@ -71,8 +80,9 @@ This port drives exactly the same pins, so the same limit applies.
 - **Sweeps are slower than on the H4**: AetherVNA's settling times are set for
   accuracy: by its figures about 19 ms a point below 100 MHz and 25 ms above
   (an estimate, not yet timed on a unit), so a 201-point
-  sweep takes 4 to 5 seconds. Tune Mode (one frequency) updates many times a
-  second.
+  sweep takes 4 to 5 seconds. Tune Mode (one frequency) updates about twice
+  a second (the simulator's figure, 0.57 s for a reading and its redraw;
+  not timed on a unit). Its lowest frequency is 50 kHz, the unit's own.
 - Not there yet: SD card backup, brightness setting.
 
 ## Install
@@ -84,7 +94,8 @@ not work on the test unit: read *Going back to the stock firmware* first.
 
 1. **Get the stock firmware file for your unit first** and keep it.
 2. Put the unit in its bootloader: switch it off, then on with the jog
-   pushed in, and let go as soon as the computer shows the port (the screen
+   pushed straight in (not to a side: that is the ROM loader, below), and
+   let go as soon as the computer shows the port (the screen
    stays blank). Nothing on DipStick's screens does this: Settings >
    Firmware update opens a page that says how, and restarts nothing. Where
    the USB console opens, its `bootloader` command does it too.
@@ -106,7 +117,11 @@ not work on the test unit: read *Going back to the stock firmware* first.
    `check` needs no unit. It prints the build found inside the file, the kind
    of file (firmware, eraser, info or unknown), its size, CRC32 and SHA-256,
    and compares the SHA-256 with a `.sha256` file or a `SHA256SUMS.txt` lying
-   beside it; for a file built from V0.2 on it says so when there is neither.
+   beside it. A file built from V0.2 on is refused when there is neither,
+   by `check` and by `flash`: nothing inside a file says how long it must
+   be, so a file cut short would pass for a whole one (`--no-checksum`
+   takes it all the same). For a firmware it also prints what Settings >
+   About must show once the file runs.
    `--list` shows the serial ports with their USB VID:PID. `flash`
    prints the same facts first, with or without `--dry-run`, and refuses a
    file whose checksum is wrong, the eraser (unless `--allow-eraser` is
@@ -117,8 +132,18 @@ not work on the test unit: read *Going back to the stock firmware* first.
    with the bootloader's id, and say so when given another; `--force-port`
    overrides that, for a unit whose bootloader shows a different id. A port
    that shows `2e3c:df11` is the processor's ROM loader and is never opened.
+   `04b4:0008` is the id of the whole NanoVNA V2 family, in the bootloader
+   and in normal use, and the script cannot tell one such unit from
+   another: **unplug every other analyzer before `flash`**, and look at
+   `--list` first. Options must be written out in full (`--force` is not
+   taken for `--force-port`). With `--dry-run` and a `--port`, the unit is
+   asked what it is and nothing else is sent.
    Any other tool that speaks the NanoVNA V2 update protocol should do as well.
-4. The unit restarts by itself into DipStick.
+4. The unit restarts by itself into DipStick: keep your hands off the jog
+   until the menu shows. Then open Settings > About. Under the version it
+   says `build` and the build id, the same id `check` printed for the file:
+   that is the proof that the file just sent is the one running. (Files
+   from before this line was added show the version only.)
 
 The stock file is `liteVNA64-260713.bin` (v1.4.10 at the time of writing), in
 the "Latest firmware and software" folder linked from
@@ -188,7 +213,12 @@ writes there.
   a row or more than one point in ten of a sweep, and DipStick shows no
   result rather than one made of the rest. A calibration step that gets no
   reading is not taken. Switch off and on. A single point that fails takes
-  its neighbour's reading and the sweep counts.
+  its neighbour's reading and the sweep counts. A reading the hardware
+  layer marks as doubtful (clipped, or with a weak reference signal) is
+  shown like any other: nothing on the screens says so yet.
+- **"Not saved" after a calibration:** the screen says why: the jog was held
+  when it was time to save, saving is off after the console's `erase`, or
+  what was written did not read back right.
 
 ## USB console
 
@@ -198,8 +228,14 @@ under *Building*), `capture` (the screen as text, in the
 format AetherVNA's `host/screenshot.py` turns into a PNG), `erase`,
 `bootloader`, `reset`. `erase` clears everything DipStick has saved and the
 area set aside for the Antenna Guide: 66 sectors, about 3 s (worked out, not
-timed on a unit), after which it answers `erased`; with the jog held it does
-nothing and says so, as `bootloader` and `reset` do. While it erases, the
+timed on a unit), after which it answers `erased; nothing is saved until the
+unit is switched off and on`. From then until it is switched off, DipStick
+writes nothing to flash: no setting, no band, no calibration (its last
+screen says "saving is off"), no result. So the unit starts as new at the
+next switch-on whatever was done in between. With the jog held, or held
+within 20 ms of the command, `erase` does nothing and says so, as
+`bootloader` and `reset` do. The jog is asked once, before the erase
+begins: keep your hands off it for the three seconds. While it erases, the
 picture stands still and jog and touch are not read. AetherVNA's measurement
 commands are not here: for those, run AetherVNA itself.
 
@@ -211,7 +247,7 @@ Needs only `arm-none-eabi-gcc`.
 sh LITEVNA64/compile.sh        # or: make -C LITEVNA64
 ```
 
-gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` (about 118 KB;
+gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` (about 123 KB;
 74 KB of the 96 KB of RAM) and its SHA-256 beside it, in a file of the same
 name with `.sha256` added. If the compiler is not on the PATH, set `CROSS` to
 its prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-`.
@@ -225,10 +261,17 @@ firmware, `-eraser`, `-info`. For example
 line the console's `version` prints, and `lv_flash.py check` reads them from
 there. The file holds no date or time: the same commit built again gives the
 same bytes. `VERSION` (11 characters at most) and `BUILD_ID` can be set in the
-environment; a `BUILD_ID` set there must end in the kind being built.
+environment; a `BUILD_ID` set there must end in the kind being built, and if
+it begins with seven hex digits they must be the commit that is checked out,
+with `-dirty` when the sources hold changes (where git can say). A build
+first removes the files of the same name, so a build that stops at an error
+leaves no file from an earlier state of the sources. The About screen shows
+the version and, under it, `build <id>`.
 
 `python tools/check_lv_flash.py` checks, without a unit, what `lv_flash.py`
 says about a file and what it refuses, and the build ids `compile.sh` refuses.
+`tools/sim/check_lv.sh` (Linux or WSL) runs the port's own code on a stand-in
+board in the PC simulator and ends in PASS or FAIL.
 
 ## How it is put together
 
@@ -247,18 +290,28 @@ linker drops what `vna.c` then no longer needs. To move to a newer AetherVNA,
 copy the same files over `aether/` and rebuild.
 
 Shared code changed for this port, under `DT_LITEVNA`, in `vna_modules/`:
-in `dt_ui.c` the About screen's version line, the Settings rows that read
-differently here (Screen, Touch calibration, Firmware update and the page
-it opens), the name of a "this band only" calibration, what the screens
-do while a sweep of the band they name is not in yet or gave no reading,
-what the help pages and the charts' note say about the jog, that the band
-picked with the arrows is not saved while the jog is held, and that
+in `dt_ui.c` the About screen's version line and build id, the Settings rows
+that read differently here (Screen, Touch calibration, Firmware update and
+the page it opens), the name of a "this band only" calibration, what the
+screens do while a sweep of the band they name is not in yet or gave no
+reading, what the help pages and the charts' note say about the jog, that
+the band picked with the arrows is not saved while the jog is held, that
 Settings > Touch calibration does not write the settings a second time
-when it returns; in `dt_screens.c` and `dt_screens.h` the words for those,
-the About credits, the "Not saved" text and Antenna Check's MODE row. One
-change in `dt_screens.c` is for every device: the lines Antenna Check and
-Tune Mode make from a reading are written with a length limit, and a band
-edge with no SWR to give reads HI.
+when it returns, that BACK from the main menu and from a calibration step
+puts the band's own sweep range and calibration back, that Tune Mode takes
+no frequency below 50 kHz, and why a calibration was not saved; in
+`dt_screens.c` and `dt_screens.h` the words for those, the About credits,
+the "Not saved" texts and Antenna Check's MODE row. Two changes in
+`dt_screens.c` are for every device (commit f0e0117). The lines Antenna
+Check and Tune Mode make from a reading are written with a length limit,
+and a band edge whose SWR is 1000 or more reads HI. And `dt_fmt_fixed`
+shows a number too large for 32 bits as the largest there is and
+not-a-number as 0, by rule (in C that conversion was undefined). Compiled
+alone with each device's own flags, `dt_screens.c` grew by 183 bytes for
+the H4 (-O2; the commit's message says 154 at -Os, which is not the H4's
+level) and by 559 for the NanoVNA-F V2. The other SWR rows of these screens
+read HI from 10:1 up; the band edges' 1000 is not the same rule, and which
+of the two it should be is open.
 
 ## What to test first
 
@@ -273,16 +326,25 @@ edge with no SWR to give reads HI.
 5. Settings survive a restart.
 
 V0.2-m0 changes how the existing screens behave in these places. All of it
-has run in the PC simulator (`tools/sim/check_lv.sh`) and none of it on a
-unit, so at the first flash of a V0.2 file check these too:
+has run in the PC simulator (`tools/sim/check_lv.sh`) and, as this source
+stands, none of it on a unit, so at the first flash of a V0.2 file check
+these too. Every time given here is the simulator's or worked out, never
+measured on a unit: note the real ones. Items 21 to 24 are the ones to do
+first; then go down the list.
 
 6. Rest a finger on Settings > Theme for five seconds, shift it about, then
    lift it: the theme changes once. The next tap anywhere works. Quick taps
-   on DOWN each move the highlight.
+   on DOWN each move the highlight, and quick taps on rows and on the
+   keypad's digits are each taken once, none missed and none doubled (a tap
+   waits 20 ms for the jog).
 7. Hold a finger on the panel while switching on: nothing opens, and after
-   it has lifted, taps work.
+   it has lifted, taps work. Push the jog to a side just after the screen
+   has come up (never while switching on) and hold it: nothing opens; after
+   letting go, the first click and the first tap each act once.
 8. Rest a finger on the panel through a few sweeps in Antenna Check: the
-   readings should be the same as with the hands off.
+   readings should be the same as with the hands off, and the sweeps must
+   keep completing (a panel that reads a finger as jumping about could hold
+   them up).
 9. Switched on with no USB cable, the DipStick screen comes up at once.
    Switched on while plugged into a computer, the screen may stay blank for
    up to 1.5 s first (3 s at the very most) while the computer sets up USB.
@@ -291,9 +353,17 @@ unit, so at the first flash of a V0.2 file check these too:
     sweep is in, then shows its result. The same after changing Settings >
     Reference, and after Cable Check. Note how long the wait is.
 11. "No reading" should not appear in ordinary use, on any band. If it
-    does, note the band and what was on PORT 1.
-12. Settings > Firmware update opens a page of text; BACK returns, and the
-    unit does not restart.
+    does, note the band, the screen and what was on PORT 1. With PORT 1
+    open, or the cable moved during a sweep, the screens may say "No load";
+    jog and touch must stay alive. (A fault in the signal source would more
+    likely show as wrong figures than as "No reading": the hardware
+    layer's own marks of a doubtful reading are not shown yet. If "Signal
+    source does not answer" ever shows at switch-on, trust no figure after
+    it.)
+12. Settings > Firmware update reads "from a computer" and opens a page of
+    text; BACK returns, and the unit does not restart. Settings > About
+    shows, under the version, `build` and the id that `lv_flash.py check`
+    printed for the file you sent.
 13. With Settings > Screen turned, the power-on screen is turned too.
 
 The jog's hold, the wider erase and the words that go with them are new
@@ -317,14 +387,27 @@ after that, and have likewise run only in the simulator:
     finger is still on the row: the row opens then. In Antenna Check, tap an
     arrow for another band, hold the jog at once for ten seconds, let go,
     wait for one more sweep, and switch off and on: it starts on that band.
-    In Settings > Touch calibration, push the jog while the finger is still
-    on the third cross: taps land as they did before. Then run it again
-    with the jog left alone: it is taken, and still there after off and on.
+    In Settings > Touch calibration, touch the three crosses and, with the
+    finger still on the third, click the jog to a side or hold it there:
+    taps land as they did before, whether the jog is let go before the
+    finger lifts or after. Then run it again with the jog left alone, lifting
+    the finger fully between crosses: it is taken, and still there after
+    off and on. A finger that stays down for five seconds after a cross has
+    turned green ends it with nothing changed; so does the jog at any moment.
 17. Short clicks, one after another: each moves one row, and LET GO never
-    flashes up. Then hold steadily for about half a second, several times:
-    the highlight must never move before LET GO shows. (A jog that loses
-    contact under a steady hold would read as a click, and the hold that
-    follows would then select the wrong row. Say so if you see it.)
+    flashes up. Click right ten times at about three a second and count the
+    rows moved (in the simulator, where a full redraw takes 0.31 s, every
+    second click is lost at that pace and none at one every 0.4 s). Then
+    hold steadily for about half a second, twenty times: the highlight must
+    never move before LET GO shows, and each hold must select exactly once
+    after you let go, never twice and never nothing. Do the same in Cable
+    Check: the coax type must not change under a hold. (A contact lost for
+    less than 20 ms under a steady hold is now taken as the same hold. A
+    hold that sometimes does nothing, with no LET GO bar, would mean the
+    other direction read falsely during the press; one that shows LET GO
+    and then does nothing, that it read falsely during the wait. Say so if
+    you see either.) Leave the jog alone for a minute in Antenna Check:
+    the sweeps keep completing and taps are taken at once.
 18. Settings > Screen, to turn the picture, and turn the unit to match. A
     click towards the right of the picture as you now see it moves down the
     list; a hold that way selects; a hold towards the left of the picture
@@ -335,15 +418,87 @@ after that, and have likewise run only in the simulator:
     GO and of letting go, and all of the page is above the BACK key. In
     Antenna Check the row reads MODE (TAP OR HOLD RIGHT), clear of its value
     in every mode.
-20. From a computer whose console opens: `erase`. The picture stands still
-    for about three seconds, with no sweep and with jog and touch not read,
-    and then carries on; the console answers `erased` after that (note how
-    long it took). The unit does not restart. After off and on it starts as
-    new. Sent with the jog held, it answers with an error and clears nothing.
+20. From a computer whose console opens: `erase`, with your hands off the
+    jog and the panel. The picture stands still for about three seconds,
+    with no sweep and with jog and touch not read, and then carries on; the
+    console answers `erased; nothing is saved until the unit is switched
+    off and on` after that (note how long it took; if the picture stands
+    still much longer, or the unit restarts, report that before trying
+    anything else). The unit does not restart. Now pick another band with
+    the arrows, change the theme and wait ten seconds; then switch off and
+    on: it starts as new, on the first band and in the first theme, because
+    nothing was written after the erase. Sent with the jog held, `erase`
+    answers with an error and clears nothing.
+
+Found in review of the above, and likewise run only in the simulator. Do
+these four first:
+
+21. After the restart that follows `flash`, with your hands off the jog
+    until the menu shows: Settings > About names the build you sent (item
+    12). If it does not, stop and say so.
+22. The band Antenna Check names is the band it measured. In Antenna Check
+    on a calibrated band press BAND and pick a band with no calibration
+    (Calibrate opens), then go back twice (hold left twice, or the BACK key
+    twice). Antenna Check opens under the new band's name and sweeps that
+    band, with NO CAL at the top and BAND NOT CALIBRATED: never the earlier
+    band's chart and figures under the new name. Do the same after finishing a
+    calibration (BACK from its last screen, then BACK from the menu) and
+    after opening a calibration step and leaving it with BACK: Antenna
+    Check sweeps the band it names with that band's calibration, and the
+    main menu still shows the calibrations that are saved (not NO CAL, not
+    Calibrate NEEDED).
+23. Nothing is saved with the jog held. Calibrate HF, and while LOAD is
+    being measured (about five seconds) push the jog to a side and keep it
+    there. When the measuring ends the keys turn into LET GO; keep holding:
+    about two seconds later the screen says "Not saved" and "Measured, but
+    the jog was held". Let go, press REDO, and measure the three parts with
+    the jog left alone: "Calibrated", and still there after off and
+    on. Once more with the jog held during LOAD, but let go as soon as LET
+    GO shows: it is saved. Note how long one part takes to measure.
+    The same rule holds for a setting: change the theme with a hold and
+    push the jog again in the same instant, a few times, then switch off
+    and on. A change made that way may come back as it was before (it is
+    saved with the next change of any setting); if a setting is ever lost
+    in ordinary use, say so.
+24. Before every `flash`: `lv_flash.py --list` shows `04b4:0008` once, with
+    no other analyzer plugged in (every NanoVNA V2 type unit shows that id).
+    If it shows `2e3c:df11` the jog was to a side as the unit was switched
+    on: send nothing, switch off, unplug USB and start again with the jog
+    pushed straight in.
+
+Then:
+
+25. Tune Mode: press FREQ and type 20 kHz. The keypad says "Too low: 50 kHz
+    or more" and the frequency stays as it was; 50 kHz is taken. Step the
+    frequency quickly with the jog: "best" never shows the SWR of the
+    frequency before. Time one update (0.57 s in the simulator).
+26. Time these, which the simulator only assumes: from letting go on LET GO
+    to the row opening; "Sweeping..." after a band change (one sweep, 4 to
+    5 s worked out); `erase` (item 20).
+27. USB and power. On battery with no cable, and on a charger, a power bank
+    or a charge-only cable: watch for a blank screen at switch-on and for
+    the picture standing still with the jog dead for more than a few
+    seconds; unplugging should bring it back. A computer that sees the unit
+    but never sets up its port sends it to the bootloader after 10 s (blank
+    screen; AetherVNA's own rule, with no look at the jog): keep off the
+    jog on such a port. Plug into the computer while a LET GO bar shows,
+    and while a calibration part is being measured: the unit must not
+    restart.
+28. If the eraser file is ever sent: it erases as it starts, about four
+    seconds, without asking the jog. Keep your hands off the jog from the
+    moment the flasher says it is done until the screen says "Saved data
+    erased", and photograph that screen.
 
 Do not try switching on with the jog held to one side: on this board that
 starts the ROM loader, not DipStick (blank screen; switch off, unplug USB
 and switch on with the hands off the jog, and send nothing to that loader).
+
+Not for this unit, but changed by the same work: on an H4, V2_2 or
+NanoVNA-F V2 the band edges read HI from an SWR of 1000, the lines made from
+a reading are cut to their buffer, and `build_check` and `build_tune` use 8
+to 24 bytes more stack. None of that has run on those units. An H4 owner
+should run `dtstack` in Antenna Check and in Tune Mode before a release
+that carries it.
 
 ## Licence and credits
 
