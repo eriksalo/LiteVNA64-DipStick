@@ -5,19 +5,23 @@
 # undefined-behaviour sanitizers, as CI does. The LiteVNA script runs twice,
 # the second time with a few presses added to one section, to show that its
 # sections do not depend on one another, and the eraser file has a short run of
-# its own. Then 40,000 made-up sequences of presses and taps are held to the
-# rules of holding the jog, in a build without the sanitizers (with them that
-# would take minutes), and 2,000 others in the build with them. Linux or WSL
-# with gcc. From anywhere:
+# its own, with its two screens compared too. Then 40,000 made-up sequences of
+# presses and taps are held to the rules of holding the jog, in a build without
+# the sanitizers (with them that would take minutes), and 2,000 others in the
+# build with them. Linux or WSL with gcc. From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
-# A simulator that is still running after two minutes is stopped and counted
-# as failed (each takes a few seconds, the made-up presses half a minute).
+# A run that takes too long counts as failed. The LiteVNA simulator stops itself
+# after 100 s of real time, or 300 s when it runs made-up presses (lv_sim.c);
+# this script stops whatever is still there 20 s after that. (Each run takes a
+# few seconds here, the made-up presses half a minute; a shared CI machine is
+# slower.)
 # The LiteVNA simulator's compiler flags are written here and nowhere else.
 #
 # After a change that is meant to change a screen: look at the pictures in
 # out_lv/, then record them with   ./lv_sim --update lv_golden.txt
+# (the eraser's two:   ./lv_sim_eraser --update lv_eraser_golden.txt)
 set -u
 cd "$(dirname "$0")" || { echo FAIL; exit 1; }
 export ASAN_OPTIONS=detect_leaks=0
@@ -32,7 +36,8 @@ LV_FLAGS="-std=gnu11 -fno-strict-aliasing -fsingle-precision-constant -DDT_V2 -D
 # dt_text() and dt_gfx_begin() pass through the simulator, so the script can read the screen
 LV_LINK="-Wl,--wrap=dt_text -Wl,--wrap=dt_gfx_begin"
 
-LIMIT=120   # seconds for one run
+LIMIT=120        # seconds for one run: 20 more than the LiteVNA simulator gives itself
+FUZZ_LIMIT=320   # the same for a run of made-up presses
 
 fails=0
 bad() { fails=$((fails + 1)); echo "BAD  $1"; }
@@ -90,7 +95,7 @@ fi
 # The eraser file (compile.sh eraser) is the same sources with one flag more: its own short run
 # shellcheck disable=SC2086
 build "LiteVNA 64 eraser" lv_sim_eraser $LV_FLAGS -DLV_ERASE_ONLY $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
-run "LiteVNA 64 eraser" lv_sim_eraser
+run "LiteVNA 64 eraser" lv_sim_eraser --check lv_eraser_golden.txt
 
 # Made-up presses (lv_sim.c, t_fuzz): 20,000 sequences of jog levels and 20,000 with taps among
 # them, from fixed seeds, in a build of the same sources without the sanitizers; then 1,000 of each
@@ -100,11 +105,14 @@ SAN="-O2 -w"
 # shellcheck disable=SC2086
 build "LiteVNA 64 without the sanitizers" lv_sim_fast $LV_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
 SAN=$SAN_ON
+PLAIN_LIMIT=$LIMIT
+LIMIT=$FUZZ_LIMIT
 LOG=lv_sim_fuzz
 run "LiteVNA 64, 40000 made-up sequences of presses" lv_sim_fast --fuzz 20000
 LOG=lv_sim_fuzz_sanitized
 run "LiteVNA 64, 2000 more with the sanitizers" lv_sim --fuzz 1000 --salt 1
 LOG=
+LIMIT=$PLAIN_LIMIT
 
 build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
 run "H4" dt_sim --check h4_golden.txt

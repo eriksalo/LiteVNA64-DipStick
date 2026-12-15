@@ -91,6 +91,7 @@ enum { EV_KEYS, EV_TOUCH, EV_LIFT };
 enum { LATCH_OFF, LATCH_BLIT, LATCH_FRAME, LATCH_AVERAGING, LATCH_TIME, LATCH_CUE };   // keep the picture: before the next frame, after it, ...
 #define SIM_SEED    0x2545F491u
 #define SIM_REAL_SECONDS 100         // real ones: the longest a run may take
+#define SIM_REAL_SECONDS_FUZZ 300    // and a run of made-up presses (--fuzz): half a minute on a fast PC, more on a shared one
 #define SIM_STR_(x) #x
 #define SIM_STR(x) SIM_STR_(x)
 #define SIM_EVENTS  64
@@ -115,6 +116,7 @@ static struct {
   int dev;
   double dev_f, dev_q, dev_r, dev_x;
   int noise_off, avg, meas_fail;          // meas_fail: this many readings fail, once `readings` has passed fail_after
+  int meas_flag;                          // every reading comes with this warning (the PF_ flags of aether/vna.h): it is still a reading
   uint32_t last_hz;                       // the frequency last asked for
   uint32_t seed, rng, rng_cal;            // the section's seed; the noise of ordinary readings, and of a calibration step's
   long captures, readings, fail_after, busy_readings;   // busy_readings: taken while the computer was setting up USB
@@ -201,11 +203,11 @@ static void sim_latch(void);
 static void sim_watch(void);              // after the port, below: it looks at the firmware's own variables
 
 // Simulated time cannot catch a loop that never asks the board for anything: real time does
+static const char *sim_time_said = "\nFAILED: still running after " SIM_STR(SIM_REAL_SECONDS) " s of real time\n";
 static void sim_out_of_time(int sig)
 {
-  static const char said[] = "\nFAILED: still running after " SIM_STR(SIM_REAL_SECONDS) " s of real time\n";
   (void)sig;
-  if (write(STDOUT_FILENO, said, sizeof said - 1) < 0) {}
+  if (write(STDOUT_FILENO, sim_time_said, strlen(sim_time_said)) < 0) {}
   _exit(3);
 }
 
@@ -330,7 +332,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   uint32_t *rng = sim.avg ? &sim.rng_cal : &sim.rng;
   *re = (float)(creal(raw) + sd * sim_noise(rng));
   *im = (float)(cimag(raw) + sd * sim_noise(rng));
-  return 0;
+  return sim.meas_flag;
 }
 
 //------------------------------------------------------------------------------
@@ -1104,7 +1106,7 @@ static void section(const char *title, int saved)
   sim.gestures = (int)(seed_of(name, 'g') % 600);
   sim.init_result = 0;
   sim.usb_busy_from = sim.usb_busy_until = 0;
-  sim.noise_off = sim.meas_fail = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
+  sim.noise_off = sim.meas_fail = sim.meas_flag = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
   sim.touch_jump = sim.touch_reads = sim.touch_bounce = sim.end_click = 0;
   sim.touch_gap_us = 2500;
   sim.fail_if = NULL;
@@ -1741,6 +1743,28 @@ static void t_charts_scan_saved(void)
   expect("the second press deletes it", dt_saved_count() == 0 && !says("#1"));
   shot("saved_none");
   tap_key("MENU"); tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  // Three results, and the one in the middle deleted: the other two stay, each as it was saved
+  static const float at[3] = {14.05e6f, 14.2e6f, 14.3e6f};
+  for (int i = 0; i < 3; i++) {
+    antenna(at[i], 20, 50 + 10 * i);
+    idle(2);
+    tap_key("SAVE"); expect_view(V_SAVED, i);
+    tap_key("MENU"); tap_text("Antenna Check"); expect_view(V_CHECK, -1);
+  }
+  tap_key("MENU"); tap_text("Saved Results"); expect_view(V_SAVED, 2);
+  dt_saved_t was[3];
+  memcpy(was, DT_SAVED_AREA, sizeof was);
+  expect("three results saved, #1 to #3, no two alike",
+         dt_saved_count() == 3 && says("#1  20m") && says("#2  20m") && says("#3  20m") && was[0].f_dip != was[1].f_dip && was[1].f_dip != was[2].f_dip);
+  click_left(); expect_view(V_SAVED, 1);
+  tap_key("DELETE"); tap_key("DELETE?");
+  expect("the one in the middle deleted: #1 and #3 are left, each as it was saved, and the highlight is on #3",
+         dt_saved_count() == 2 && !memcmp(&DT_SAVED_AREA[0], &was[0], sizeof was[0]) && !memcmp(&DT_SAVED_AREA[1], &was[2], sizeof was[0]) &&
+         says("#1  20m") && says("#3  20m") && !says("#2") && U.sel == 1 && !U.del_armed);
+  tap_key("DELETE"); tap_key("DELETE?"); tap_key("DELETE"); tap_key("DELETE?");
+  expect("the two deleted one at a time: none is left", dt_saved_count() == 0);
+  antenna(14.2e6, 20, 60);
+  tap_key("MENU"); tap_text("Antenna Check"); expect_view(V_CHECK, -1);
 }
 
 static void t_tune(void)
@@ -2129,6 +2153,15 @@ static void t_start_faults(void)
   expect("in the middle of a sweep: the sweep waits, takes no reading meanwhile, and ends 1.2 s later than usual",
          sim.busy_readings == 0 && sim.readings - r0 == 201 && about(sim.us - t0, 201 * 0.0123 + 0.31 + 1.2));
   check_reading("20m, the sweep that waited", 14.2e6, 1.20);
+  // No point waits for more than 3 s (sweep() in dipstick.c): AetherVNA gives a computer up after
+  // 1.5 s. A link that reads busy for longer than that does not stop the sweeps for good.
+  r0 = sim.readings; t0 = sim.us;
+  sim.busy_readings = 0;
+  sim.usb_busy_from = sim.us + 1000 * MS; sim.usb_busy_until = sim.us + 8000 * MS;
+  idle(1);
+  expect("busy for 7 s in the middle of a sweep: each point waits 3 s at most, so two readings are taken meanwhile, and the sweep ends 7 s later than usual",
+         sim.busy_readings == 2 && sim.readings - r0 == 201 && about(sim.us - t0, 201 * 0.0123 + 0.31 + 7.0));
+  check_reading("20m, that sweep", 14.2e6, 1.20);
   sim.usb_busy_from = sim.usb_busy_until = 0;
 }
 
@@ -2608,7 +2641,12 @@ static void t_no_reading(void)
   hold_right(); hold_right(); expect_view(V_CAL_STEP, -1);
   attach(DEV_OPEN);
   sim.fail_if = fail_always;
+  uint64_t cal0 = golden_hash(cal_data, sizeof cal_data), flash0 = golden_hash(SIM_FLASH, SIM_FLASH_SIZE);
   hold_right();
+  expect("(a failed sweep leaves every point at total reflection: so nothing of it is in the calibration's own readings below)",
+         measured[0][0][0] == 1.0f && measured[0][100][0] == 1.0f && measured[0][200][0] == 1.0f);
+  expect("a calibration step in which no reading works leaves the calibration's readings and the flash as they were",
+         golden_hash(cal_data, sizeof cal_data) == cal0 && golden_hash(SIM_FLASH, SIM_FLASH_SIZE) == flash0);
   expect("a calibration step in which no reading works says No reading and is not done: still step 1, the OPEN not taken",
          U.view == V_CAL_STEP && U.cal_step == 0 && !U.cal_done && U.cal_warn == DT_CAL_NO_READING && !(cal_status & CALSTAT_OPEN) &&
          says("No reading") && says("Nothing was measured, so this step is not done. Press MEASURE AGAIN.") && says("no reading"));
@@ -3818,6 +3856,116 @@ static void t_back_to_check(void)
   check_reading("20m after a calibration", 14.2e6, 1.20);
 }
 
+//------------------------------------------------------------------------------
+// More of section 27: sweeps of which a part fails, and readings that come with
+// a warning.
+//------------------------------------------------------------------------------
+static int fail_every_16th(uint32_t hz) { return frequency1 > frequency0 && fail_point(hz) % 16 == 8; }    // 13 of 201
+static int fail_20_of_201(uint32_t hz) { return frequency1 > frequency0 && fail_point(hz) % 10 == 5; }
+static int fail_21_of_201(uint32_t hz) { return frequency1 > frequency0 && (fail_point(hz) % 10 == 5 || fail_point(hz) == 200); }
+static int fail_vhf(uint32_t hz) { return hz >= 45000000 && hz <= 475000000; }
+static int fail_lora(uint32_t hz) { return hz >= 800000000 && hz <= 1000000000; }
+static void calibrate_by_taps(const char *range)
+{
+  tap_text("Calibrate"); tap_text(range); expect_view(V_CAL_STEP, -1);
+  attach(DEV_OPEN); tap_key("MEASURE");
+  attach(DEV_SHORT); tap_key("MEASURE");
+  attach(DEV_LOAD); tap_key("MEASURE");
+  expect_view(V_CAL_DONE, -1);
+  tap_key("MENU"); expect_view(V_MENU, -1);
+}
+static void t_part_fails(void)
+{
+  static const char nothing[] = "SWR AT TARGET No reading Could not measure. Switch off and on. BEST SWR - Z AT TARGET - 2:1 WIDTH - BAND EDGES - ";
+  static const char no_reading[] = "No reading: nothing was measured. Switch off and on, then press MEASURE again.";
+  char b[300];
+  section("37. Sweeps that fail in part, and readings with a warning", SAVED_ERASED);
+  expect_view(V_MENU, M_CAL);
+  // With no calibration, Coax Test makes no sweep: it says to calibrate. The sweep the menu made
+  // behind it, which failed, is not Coax Test's, and "nothing was measured" is not said of it.
+  attach(DEV_OPEN);
+  sim.fail_if = fail_always;
+  idle(2);
+  expect("a new unit, every reading failing: the sweeps behind the menu fail", lv_sweep_failed());
+  tap_text("Advanced"); tap_text("Coax Test"); expect_view(V_COAXT, -1);
+  hold_right();
+  hold_right();
+  expect("Coax Test with no calibration saved says to calibrate first, and not that nothing was measured",
+         U.view == V_COAXT && U.cx_step == 1 && U.cx_err == DT_CX_NOCAL && says("No reading: calibrate HF all bands first") && !says("nothing was measured"));
+  long r0;
+  sim.fail_if = NULL;
+  for (int i = 0; i < 4 && U.view != V_MENU; i++) hold_left();
+  expect_view(V_MENU, -1);
+
+  calibrate_by_taps("HF all bands");
+  calibrate_by_taps("VHF / UHF");
+  calibrate_by_taps("LoRa / 33cm");
+  expect("HF, VHF/UHF and LoRa calibrated", get_properties(0) && get_properties(1) && get_properties(2));
+
+  // Cable Check makes three sweeps, one with each of them. If any one gives nothing, nothing is
+  // made of the other two.
+  attach(DEV_OPEN);
+  tap_text("Cable Check"); expect_view(V_CABLE, -1);
+  tap_key("MEASURE");
+  expect("Cable Check of the bare OPEN, every reading working: a length, and no note", (U.cab.flags & DT_CABLE_VALID) && says("OPEN END") && !says("No reading"));
+  static const struct { int (*fails)(uint32_t); const char *what; } part[] = {{fail_vhf, "VHF/UHF"}, {fail_lora, "LoRa"}};
+  for (unsigned i = 0; i < sizeof part / sizeof part[0]; i++) {
+    sim.fail_if = part[i].fails;
+    r0 = sim.readings;
+    tap_key("MEASURE");
+    sim.fail_if = NULL;
+    snprintf(b, sizeof b, "Cable Check with only the %s sweep failing: no length and no loss, and it says No reading", part[i].what);
+    expect(b, U.view == V_CABLE && !U.cab_busy && !U.cab.flags && U.cab_loss_hf < 0 && U.cab_loss_vhf < 0 && says("LENGTH - ") && !says("OPEN END") &&
+           says(no_reading) && sim.readings - r0 >= 201 + 201 + 12);
+  }
+  tap_key("MEASURE");
+  expect("and with every reading working again: the length, and no note", (U.cab.flags & DT_CABLE_VALID) && says("OPEN END") && !says("No reading"));
+  tap_key("MENU"); expect_view(V_MENU, M_CABLE);
+
+  // Antenna Check. A sweep with up to one point in ten failing counts, each failed point with the
+  // reading before it. 201 points: 20 may fail, 21 may not.
+  antenna(14.2e6, 20, 60);
+  tap_text("Antenna Check"); tap_text("HF"); tap_text("20m"); expect_view(V_CHECK, -1);
+  idle(1);
+  check_reading("20m", 14.2e6, 1.20);
+  sim.noise_off = 1;                                  // so that one point's reading can be told from the next one's
+  static const struct { int (*fails)(uint32_t); int step, first, n; } some[] = {{fail_every_16th, 16, 8, 13}, {fail_20_of_201, 10, 5, 20}};
+  for (unsigned k = 0; k < sizeof some / sizeof some[0]; k++) {
+    sim.fail_if = some[k].fails;
+    r0 = sim.readings;
+    idle(1);
+    sim.fail_if = NULL;
+    int held = 0, own = 0;
+    for (int i = some[k].first; i < sweep_points; i += some[k].step) { held += point_holds(i, i - 1); own += point_holds(i, i); }
+    snprintf(b, sizeof b, "%d single points of 201 failing, one in every %d: the sweep counts (BEST SWR %.2f near %.3f MHz), and %d of them hold the reading "
+             "of the point before", some[k].n, some[k].step, U.res.swr, U.res.f_dip / 1e6, held);
+    expect(b, sim.readings - r0 == 201 + 2 * some[k].n && held == some[k].n && !own && !lv_sweep_failed() && U.have &&
+           fabs(U.res.swr - 1.20) < 0.03 && fabs((double)U.res.f_dip - 14.2e6) < 20000 && says("BEST SWR 1.2") && !says("No reading"));
+  }
+  sim.fail_if = fail_21_of_201;
+  idle(1);
+  sim.fail_if = NULL;
+  expect("21 of 201, one more than one in ten: No reading", says(nothing) && !U.have && lv_sweep_failed());
+  sim.noise_off = 0;
+  idle(1);
+  check_reading("20m, every reading working again", 14.2e6, 1.20);
+
+  // A reading that comes with a warning (the signal clipped, the reference weak, samples missed:
+  // > 0 from lv_measure_s11) is a reading. Nothing on the screen says so yet: the plan's Unit
+  // check page is to count them.
+  static const int warning[] = {1, 2, 8, 11};
+  for (unsigned i = 0; i < sizeof warning / sizeof warning[0]; i++) {
+    sim.meas_flag = warning[i];
+    r0 = sim.readings;
+    idle(1);
+    snprintf(b, sizeof b, "20m, every reading with warning %d", warning[i]);
+    expect("readings that come with a warning are taken as readings: 201 of them, none tried again, and no No reading",
+           sim.readings - r0 == 201 && !lv_sweep_failed() && U.have && !says("No reading"));
+    check_reading(b, 14.2e6, 1.20);
+  }
+  sim.meas_flag = 0;
+}
+
 static void t_eraser(void)
 {
   static const char *const said[2][4] = {
@@ -3852,6 +4000,8 @@ static void t_eraser(void)
       expect("and it says so: ERASE FAILED. Nothing more was done.", lines);
     }
     expect("all of that is on the panel, and no flash rule was broken", sim.lcd_bad == 0 && sim.flash_bad == 0);
+    // (The words are compared above. Where they are, their colours and what else is on the picture:
+    // with --check lv_eraser_golden.txt)
     save_picture(refused ? "eraser_failed" : "eraser_done", sim.fb);
     // It then stops
     uint64_t pic = golden_hash(sim.fb, sizeof sim.fb), held = golden_hash(SIM_FLASH, SIM_FLASH_SIZE);
@@ -4069,10 +4219,15 @@ int main(int argc, char **argv)
     if (!strcmp(argv[i], "--disturb")) sim.disturb = atoi(argv[i + 1]);
     if (!strcmp(argv[i], "--fuzz")) sim.fuzz = atoi(argv[i + 1]);
   }
+  if (sim.fuzz) {                                     // its own, longer limit
+    sim_time_said = "\nFAILED: still running after " SIM_STR(SIM_REAL_SECONDS_FUZZ) " s of real time\n";
+    alarm(SIM_REAL_SECONDS_FUZZ);
+  }
   mkdir("out_lv", 0777);
 
 #ifdef LV_ERASE_ONLY
   t_eraser();
+  sim.fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", sim.fails ? "FAILED" : "ALL PASSED", sim.fails);
   return sim.fails != 0;
 #endif
@@ -4117,8 +4272,9 @@ int main(int argc, char **argv)
   t_jog_turned();
   t_save_held();
   t_back_to_check();
+  t_part_fails();
 
-  printf("37. Over the whole run\n");
+  printf("38. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);
