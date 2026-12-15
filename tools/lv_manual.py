@@ -31,8 +31,9 @@ from reportlab.platypus.tableofcontents import TableOfContents
 LOG = logging.getLogger("lv_manual")
 ROOT = Path(__file__).resolve().parent.parent
 PICTURES = ROOT / "doc" / "dt-lv"
-TITLE = "DipStick for the LiteVNA 64: User's Guide"
-EDITION = "Edition 2 · December 15, 2026 · Firmware V0.2-m1, with notes for V0.1"
+NAME = "Erik's Guided Edition"
+TITLE = f"DipStick for the LiteVNA 64, {NAME}: User's Guide"
+EDITION = "Revision 3 · December 15, 2026 · Firmware V0.2-m1, with notes for V0.1"
 REPO = "https://github.com/eriksalo/LiteVNA64-DipStick"
 
 INK, MUTED, RULE = HexColor("#1b1b1b"), HexColor("#5c5c5c"), HexColor("#d4d4d4")
@@ -154,7 +155,8 @@ class Guide(BaseDocTemplate):
         c.setFont("DV-B", 46); c.drawString(0.85 * inch, h - 1.65 * inch, "DipStick")
         c.setFillColor(white); c.setFont("DV-B", 21)
         c.drawString(0.85 * inch, h - 2.08 * inch, "for the LiteVNA 64")
-        c.setFont("DV", 14); c.drawString(0.85 * inch, h - 2.5 * inch, "User's Guide")
+        c.setFillColor(YELLOW); c.setFont("DV-B", 14); c.drawString(0.85 * inch, h - 2.46 * inch, NAME)
+        c.setFillColor(white); c.setFont("DV", 14); c.drawString(0.85 * inch, h - 2.8 * inch, "User's Guide")
         pw = 2.02 * inch
         for i, name in enumerate(("main-menu", "antenna-check", "guide-verdict")):
             x, y = 0.85 * inch + i * (pw + 0.37 * inch), h - 6.3 * inch
@@ -170,7 +172,7 @@ class Guide(BaseDocTemplate):
             c.drawString(0.85 * inch, y, line); y -= 15
         c.setFillColor(HexColor("#b8b8b8")); c.setFont("DV", 8)
         c.drawString(0.85 * inch, 0.98 * inch, EDITION)
-        c.drawString(0.85 * inch, 0.8 * inch, "Unofficial community port. Not affiliated with Zeenko. Free software, GPL v3 or later.")
+        c.drawString(0.85 * inch, 0.8 * inch, "Unofficial version by Erik Salo of DipStick by HamRadioDude (Dude Tested). Not affiliated with Zeenko. GPL v3 or later.")
 
     def furniture(self, c, doc) -> None:
         w, h = letter
@@ -204,7 +206,7 @@ def contents() -> list[Flowable]:
     toc.tableStyle = TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                                  ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)])
     toc.levelStyles = [style("t1", fontName="DV-B", fontSize=8.4, leading=10.6, spaceBefore=1.5, spaceAfter=0),
-                       style("t2", fontSize=7.6, leading=9.4, leftIndent=16, spaceAfter=0, textColor=MUTED)]
+                       style("t2", fontSize=7.6, leading=9, leftIndent=16, spaceAfter=0, textColor=MUTED)]
     return [NextPageTemplate("page"), PageBreak(), Paragraph("Contents", style("ct", fontName="DV-B", fontSize=18, leading=23)), toc,
             PageBreak()]
 
@@ -216,7 +218,8 @@ def ch_about() -> list[Flowable]:
           "the two questions you have at the antenna: **how good is it here**, and **do I make it longer or shorter?** "
           "It also measures coax, scans a whole group of bands, and can look at an antenna you know nothing about."),
         p("It replaces the unit's firmware. The screens come from DipStick by HamRadioDude (Dude Tested); the part that drives "
-          "the hardware is AetherVNA by the AetherSDR project."),
+          "the hardware is AetherVNA by the AetherSDR project. **Erik's Guided Edition** is the name of this version, by Erik Salo. Newer V0.2 builds "
+          "with the Antenna Guide show it at switch-on and in Settings > About."),
         *h2("1.1  Which firmware this describes"),
         p("The text and pictures describe **V0.2-m1**, the build with the Antenna Guide. At the time of writing it has not been "
           "released: you build it from source. The file on the Releases page is **V0.1**. Where the two differ, the guide "
@@ -727,7 +730,8 @@ def ch_licence() -> list[Flowable]:
                  "**Screen text:** made from Atkinson Hyperlegible, Copyright 2020 Braille Institute of America (SIL Open Font License 1.1), and DejaVu "
                  "Sans for the ohm sign. See `vna_modules/FONTS-LICENSE.md`. This guide is set in DejaVu Sans.",
                  "**Preset ideas** from NanoAnalyzer by pcpackrat. ADS-B bands from chevybowtie."),
-        p("This is not an official DipStick release, and it is not affiliated with Zeenko. Product names belong to their owners."),
+        p("Erik's Guided Edition is not an official DipStick release, and it is not affiliated with Zeenko. "
+          "Product names belong to their owners."),
     ]
 
 
