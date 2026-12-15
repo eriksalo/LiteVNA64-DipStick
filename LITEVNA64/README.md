@@ -190,7 +190,7 @@ with `--allow-eraser`, and a stock firmware file only with `--allow-unknown`.
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
 uses for the same purpose (0x08050000 to 0x0807FFFF). In the same area,
 0x08060000 to 0x08075FFF is set aside for the Antenna Guide
-(`doc/antenna-guide-plan.md`); nothing writes there yet. The console's
+(`doc/antenna-guide-plan.md`); no firmware build writes there yet. The console's
 `erase` clears both. The eraser file clears the whole area. Where the stock
 firmware keeps its own settings is outside that area and DipStick never
 writes there.
@@ -241,7 +241,8 @@ commands are not here: for those, run AetherVNA itself.
 
 ## Building
 
-Needs only `arm-none-eabi-gcc`.
+Needs only `arm-none-eabi-gcc` (and `awk`, which comes with any POSIX shell,
+for the checks at the end of the build with the guide).
 
 ```
 sh LITEVNA64/compile.sh        # or: make -C LITEVNA64
@@ -291,6 +292,36 @@ reached. Those screens are drawn only in the simulator, from made-up
 measurements put in through one test entry that the firmware is never built
 with (`DT_GUIDE_TEST`).
 
+The guide's measurement job is written as well (`guide_port.c`): the survey
+from 100 MHz to 6 GHz as a job that the main loop runs a piece at a time,
+the wait for the jog to be let go, the HANDS OFF countdown, a new press or
+tap to stop it, a time limit on every phase, the USB and battery rules, and
+a marker record in the guide's part of flash. **Nothing of it is in the
+firmware yet, and nothing in the firmware's guide measures.** One line keeps
+it out, `#define GUIDE_MEASURES 0` in `guide_port.c`, and `compile.sh` stops
+if a build with that line holds a function of the job, or if anything of the
+guide can get, also by way of other functions, to one that reads the bridge,
+tunes a synthesizer or changes flash. The job runs in the PC simulator
+only, on a made-up board (`tools/sim/lv_sim_job.c`): that shows the code does
+what was meant, and nothing about the unit. Setting the line to 1 is the
+first step of the plan's M1, for someone at the unit; the simulator's builds
+say for themselves whether they measure, so its checks stay as they are
+then. The plan's section 3c lists what was decided while the job was built.
+
+Two things of it are in the firmware with the guide. The guide's functions
+that fill a text buffer have a guard word in their stack frame; if one is
+found changed, the screen says GUIDE STOPPED and G-04 and the unit waits to
+be switched off and on, restarting nothing. `compile.sh` stops unless every
+function marked for the guard has it in the image, and unless what is called
+then is that one screen; the screen is run in the simulator, the compiler's
+call of it has never run. And the guide notes which of
+its screens a press is being handled on, in memory that a restart leaves
+alone: after a restart in the middle of one, the guide's first screen says
+"Last run stopped in step N". `compile.sh` prints the ten largest stack
+frames of the guide's code and the deepest the stack can get, worked out
+from the image by `stack_bound.awk` (which says how), against the 12 KB kept
+for the stack. Those figures are worked out, not measured on a unit.
+
 `tools/sim/check_lv.sh` (it needs `python3` as well as `gcc`) goes every row,
 every key and BACK of every guide screen by the jog alone and by touch alone,
 against a table written from the plan, checks every text of every screen and
@@ -318,6 +349,9 @@ compiler): the two builds do not share their code byte for byte.
 | `lv_input.c` | The jog and the touch panel: click, hold and tap, from the levels the board reports, and the wait for the jog to be let go before a hold is acted on. Part of `dipstick.c`, which includes it; kept apart so the PC simulator runs the same code |
 | `console.c` | The USB console |
 | `lv_flash.py` | Says what a firmware file is, and sends it through Zeenko's bootloader |
+| `guide_port.c` | What the Antenna Guide needs of the port (only with `GUIDE=1`): its measurement job, its part of flash, the USB and battery rules, GUIDE STOPPED. Part of `dipstick.c`. `GUIDE_MEASURES` in it is 0: the firmware measures nothing with it yet |
+| `guide_grid.h` | The 767 frequencies of the guide's survey, a table inside `guide_port.c`. Printed by the simulator (`lv_sim_job --grid`), and `tools/sim/check_lv.sh` holds it to that |
+| `stack_bound.awk` | For `compile.sh`: the guide's largest stack frames and a bound for the stack, from the compiler's figures and the linked image, and what else the image of a build with the guide is held to (what the guide can call, where its code lies, its stack guards). `tools/sim/check_stack_bound.sh` holds it to made-up images whose answer is known |
 | `../vna_modules/dt_guide.c`, `dt_guide_scr.c`, `dt_guide.h` | The Antenna Guide (only with `GUIDE=1`): the table of its steps with their texts and the flow through them, part of `dt_ui.c`; the drawing of a step, part of `dt_screens.c`; and what the two share |
 | `doc/antenna-guide-plan.md`, `doc/guide-headlines.md` | The guide's plan, and what each of its headlines and stop codes means |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
