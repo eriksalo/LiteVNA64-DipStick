@@ -462,7 +462,11 @@ static void build_check(const dt_model_t *m) {
     row(y, rh, "TARGET (TAP TO TYPE)", tv, T->accent_text); y += rh;
   }
   // MODE is a sub of TARGET: indented, snaps the target into that band-plan segment
+#ifdef DT_LITEVNA
+  row_at(y, DT_CHECK_MODE_H, 32, "MODE (TAP OR HOLD RIGHT)", m->mode ? m->mode : "-", T->accent_text); y += DT_CHECK_MODE_H;   // no push on that jog
+#else
   row_at(y, DT_CHECK_MODE_H, 32, "MODE (TAP OR PUSH)", m->mode ? m->mode : "-", T->accent_text); y += DT_CHECK_MODE_H;
+#endif
   // Action row: trim hint
   int ah = 41;
   if (m->uncal) {

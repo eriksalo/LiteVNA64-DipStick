@@ -166,6 +166,8 @@ static struct {
   struct { int16_t x, y, w, h; char s[SIM_TEXT_LEN]; } txt[SIM_TEXTS];
   int n_txt, txt_bad;
   char txt_bad_s[SIM_TEXT_LEN];
+  int jog_words;                          // saved screens that tell of a jog this unit does not have (jog_wording)
+  char jog_words_s[SIM_TEXT_LEN];
   char lvt[24][SIM_TEXT_LEN];
   int n_lvt, lvt_rot;
   uint64_t lvt_us;
@@ -1062,8 +1064,23 @@ static void save_picture(const char *name, uint16_t px[LV_H][LV_W])
   golden_add(name, px, sizeof sim.fb);
   printf("       picture %s %016llx\n", name, (unsigned long long)golden_hash(px, sizeof sim.fb));
 }
+// Nothing a DipStick screen says may tell of a jog that is pushed, rolled or held to keep going:
+// this unit's jog has two directions, no push that can be read, and does not repeat.
+static const char *jog_wording(const char *s)
+{
+  static const char *const not_here[] = {"Push", "PUSH", "push it", "the push", "Roll", "roll the", "keep going", "middle key"};
+  for (unsigned i = 0; s && i < sizeof not_here / sizeof not_here[0]; i++) if (strstr(s, not_here[i])) return not_here[i];
+  return NULL;
+}
+
+static void jog_words(const char *name, const char *text)
+{
+  const char *w = jog_wording(text);
+  if (w && !sim.jog_words++) snprintf(sim.jog_words_s, sizeof sim.jog_words_s, "\"%s\" on %s", w, name);
+}
 static void shot(const char *name)
 {
+  jog_words(name, sim_screen_text());
   if (sim.txt_bad) { printf("  FAIL %s: %d text(s) leave the screen or lack a glyph, first \"%s\"\n", name, sim.txt_bad, sim.txt_bad_s); sim.fails++; }
   if (dt_gfx_overflow()) { printf("  FAIL %s: more on the screen than the drawing memory holds\n", name); sim.fails++; }
   save_picture(name, sim.fb);
@@ -1071,6 +1088,7 @@ static void shot(const char *name)
 static void shot_latch(const char *name)
 {
   if (!sim.latch_have) { printf("  FAIL %s: nothing was kept\n", name); sim.fails++; return; }
+  jog_words(name, sim.latch_text);
   save_picture(name, sim.latch);
   sim.latch_have = 0;
 }
@@ -1257,9 +1275,12 @@ static void t_touch(void)
   shot("advanced");
   tap_key("MENU"); expect_view(V_MENU, M_ADV);
   tap(40, 8); expect_view(V_HELP, -1);
-  // The help page is the H4's: this unit's jog has no push and does not repeat (to be corrected, plan D8)
-  expect("the help page still describes the H4's jog (roll, push, hold to keep going)", says("Roll the jog to move (hold it to keep going), push it to open"));
-  expect("all of the help page shows", !dt_help_clipped);
+  // (Until V0.2 the page was the H4's: "Roll the jog to move (hold it to keep going), push it to open")
+  expect("the help page tells of this unit's jog: click to move, hold right until LET GO shows and let go to choose, hold left the same way to go back",
+         says("Click the jog left or right to move. To choose, hold it right until LET GO shows, then let go. To go back, hold it left the same way. "
+              "Nothing happens until you let go.") &&
+         says("You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page."));
+  expect("all of the help page shows", !dt_help_clipped && !sim.txt_bad);
   shot("help_menu");
   tap_key("BACK"); expect_view(V_MENU, M_ADV);
   // A finger left on the row: acted on once, and the new screen is drawn when it lifts
@@ -1744,7 +1765,7 @@ static void t_settings(void)
   click_left();
   expect("and a click left moves it down", U.sel == S_SCREEN);
   // The holds change places as the clicks do: select is the hold towards the right of the picture,
-  // which is now the jog's left. (Until V0.2 the holds stayed where they were. More in section 33.)
+  // which is now the jog's left. (Until V0.2 the holds stayed where they were. More in section 34.)
   hold_left();
   expect("turned, holding left is select: the picture turns back", U.view == V_SETTINGS && sim.rot_alt == 0);
   hold_right();
@@ -3122,6 +3143,58 @@ static void t_hold_edges(void)
   tap_key("MENU"); expect_view(V_MENU, M_SETTINGS);
 }
 
+static void t_jog_wording(void)
+{
+  char b[240];
+  section("33. What the screens say about the jog", SAVED_KEPT);
+  antenna(14.2e6, 20, 60);
+  expect("it starts in Antenna Check on 20m, calibrated", U.view == V_CHECK && dt_band == 5 && dt_cal_ok());
+  idle(1);
+  // (Until V0.2 these were the H4's words: MODE (TAP OR PUSH), "Push the jog", "Roll the jog", "Hold the push")
+  expect("Antenna Check's MODE row says how it is stepped on this unit: tap, or hold right", says("MODE (TAP OR HOLD RIGHT)") && !sim.txt_bad);
+  tap(40, 8); expect_view(V_HELP, -1);
+  expect("its help page: hold the jog right or tap MODE; click the jog to nudge the TARGET",
+         says("Hold the jog right or tap MODE for the next mode. Click the jog to nudge the TARGET, or tap it to type a frequency; RESET there puts it back."));
+  expect("all of that page shows", !dt_help_clipped && !sim.txt_bad);
+  shot("help_check");
+  tap_key("BACK"); expect_view(V_CHECK, -1);
+  tap_key("MENU"); tap_text("SWR Chart"); expect_view(V_CHART, -1);
+  idle(1);
+  expect("the chart's note: Jog moves the marker. Hold right: next chart", says("Jog moves the marker. Hold right: next chart") && !sim.txt_bad);
+  shot("chart_note");
+  hold_right();
+  expect("and holding right is the next chart, Smith", U.view == V_CHART && U.chart == DT_CHART_SMITH);
+  tap(40, 8); expect_view(V_HELP, -1);
+  expect("the charts' help page: click the jog to move the marker, hold it right for the next chart",
+         says("Click the jog to move the marker or tap the chart; its readings are at the top.") && says("Hold the jog right or press CHART for the next chart."));
+  expect("all of that page shows", !dt_help_clipped && !sim.txt_bad);
+  shot("help_chart");
+  tap_key("BACK"); tap_key("MENU"); tap_text("Advanced"); expect_view(V_ADV, 0);
+  tap(40, 8); expect_view(V_HELP, -1);
+  expect("the Advanced help page: hold the jog left, or press MENU, to return", says("Hold the jog left, or press MENU, to return to the main menu."));
+  expect("all of that page shows", !dt_help_clipped && !sim.txt_bad);
+  shot("help_advanced");
+  hold_left(); expect_view(V_ADV, 0);                 // as it says
+  hold_left(); expect_view(V_MENU, M_ADV);
+  // Every help page there is, whether or not this script opens it
+  int pages = 0;
+  const char *found = NULL, *in = NULL;
+  for (int v = 0; v < 256; v++) {
+    const char *page = dt_help_text((uint8_t)v);
+    if (!page) continue;
+    pages++;
+    if (!found && (found = jog_wording(page)) != NULL) in = page;
+  }
+  for (unsigned i = 0; i < sizeof dt_menu_notes / sizeof dt_menu_notes[0]; i++) if (!found && (found = jog_wording(dt_menu_notes[i])) != NULL) in = dt_menu_notes[i];
+  for (unsigned i = 0; i < sizeof dt_adv_notes / sizeof dt_adv_notes[0]; i++) if (!found && (found = jog_wording(dt_adv_notes[i])) != NULL) in = dt_adv_notes[i];
+  snprintf(b, sizeof b, "none of the %d help pages and none of the menus' notes tells of a push, a roll or a jog that keeps going%s%s%s%.60s",
+           pages, found ? ": \"" : "", found ? found : "", found ? "\" in: " : "", found ? in : "");
+  expect(b, pages >= 10 && !found);
+  // And every screen this script has saved a picture of (shot() looks at each as it is saved)
+  snprintf(b, sizeof b, "nor does any of the %d screens saved so far%s%.60s", golden_n, sim.jog_words ? ": first " : "", sim.jog_words ? sim.jog_words_s : "");
+  expect(b, golden_n > 70 && !sim.jog_words);
+}
+
 // With the picture turned half a turn (Settings > Screen) the jog's two directions change places,
 // so that each still does what the picture shows on that side. dt_ui.c turns the clicks; the port
 // turns the holds (key_let_go() in lv_input.c). Settings > Jog direction is something else: it
@@ -3141,7 +3214,7 @@ static const char *hold_did(void (*hold)(void))       // on the Theme row of Set
 }
 static void t_jog_turned(void)
 {
-  section("33. The jog with the picture turned, and with its direction reversed", SAVED_ERASED);
+  section("34. The jog with the picture turned, and with its direction reversed", SAVED_ERASED);
   expect_view(V_MENU, M_CAL);
   printf("       what each does:           click right  click left   hold right   hold left\n");
   for (int turned = 0; turned < 2; turned++)
@@ -3404,9 +3477,10 @@ int main(int argc, char **argv)
   t_kept_held();
   t_tap_held();
   t_hold_edges();
+  t_jog_wording();
   t_jog_turned();
 
-  printf("34. Over the whole run\n");
+  printf("35. Over the whole run\n");
   handed_on("ends with");
   printf("       %d presses and taps were left to begin when the unit next read its inputs; %d of them were not read\n", sim.made, sim.unseen);
   expect("every press and tap that waited for the unit to read its inputs was read", sim.unseen == 0);

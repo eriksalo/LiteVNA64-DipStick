@@ -234,13 +234,14 @@ in `dt_ui.c` the About screen's version line, the Settings rows that read
 differently here (Screen, Touch calibration, Firmware update and the page
 it opens), the name of a "this band only" calibration, what the screens
 do while a sweep of the band they name is not in yet or gave no reading,
-that the band picked with the arrows is not saved while the jog is held,
-and that Settings > Touch calibration does not write the settings a second
-time when it returns; in `dt_screens.c` and `dt_screens.h` the words for
-those, the About credits and the "Not saved" text. One change in
-`dt_screens.c` is for every device: the lines Antenna Check and Tune Mode
-make from a reading are written with a length limit, and a band edge with
-no SWR to give reads HI.
+what the help pages and the charts' note say about the jog, that the band
+picked with the arrows is not saved while the jog is held, and that
+Settings > Touch calibration does not write the settings a second time
+when it returns; in `dt_screens.c` and `dt_screens.h` the words for those,
+the About credits, the "Not saved" text and Antenna Check's MODE row. One
+change in `dt_screens.c` is for every device: the lines Antenna Check and
+Tune Mode make from a reading are written with a length limit, and a band
+edge with no SWR to give reads HI.
 
 ## What to test first
 
@@ -313,6 +314,10 @@ likewise run only in the simulator:
     goes back. LET GO shows along the bottom of the turned picture, the
     right way up. Settings > Jog direction swaps the two clicks and leaves
     the holds as they are. Turn the picture back afterwards.
+19. Tap the ? beside MAIN MENU: the first paragraph tells of clicks, of LET
+    GO and of letting go, and all of the page is above the BACK key. In
+    Antenna Check the row reads MODE (TAP OR HOLD RIGHT), clear of its value
+    in every mode.
 
 Do not try switching on with the jog held to one side: on this board that
 starts the ROM loader, not DipStick (blank screen; switch off, unplug USB

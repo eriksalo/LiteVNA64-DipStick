@@ -444,9 +444,17 @@ static const char *dt_help_text(uint8_t view) {
                           "The README of this port has every step. To leave the blank screen without sending anything, switch off and on.";
 #endif
   case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
+#ifdef DT_LITEVNA
+                          "Nothing here is needed to check an antenna. Antenna Check does that. Hold the jog left, or press MENU, to return to the main menu.";
+#else
                           "Nothing here is needed to check an antenna. Antenna Check does that. Hold the push, or press MENU, to return to the main menu.";
+#endif
   case V_MENU:     return
-#ifdef DT_FV2
+#if defined(DT_LITEVNA)
+                          // This unit's jog has no push to read and does not repeat: a click moves, a hold is acted on when it is let go
+                          "#GETTING AROUND\nClick the jog left or right to move. To choose, hold it right until LET GO shows, then let go. To go back, hold it left the same way. Nothing happens until you let go.\n"
+                          "You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
+#elif defined(DT_FV2)
                           "#GETTING AROUND\nThe left and right keys move (hold one to keep going), the middle key opens. Hold the middle key to go back. Where a screen says jog, it means those keys.\n"
                           "You can also tap rows and the keys along the bottom. Tap a title with a ? for its help page.\n"
 #else
@@ -460,7 +468,11 @@ static const char *dt_help_text(uint8_t view) {
   // (a paragraph must stay under 200 characters, and a page must fit above the keys: the simulator checks both)
   case V_CHECK:    return "#ANTENNA CHECK\nThe big number is the SWR at your TARGET, rated GOOD / OK / HIGH and with up to five squares. BEST SWR is the lowest point of the sweep and where it is.\n"
                           "#TARGET AND MODE\nMODE is what you'll use the band for (CW, DIGITAL, SSB, AM, FM). TARGET moves to the middle of that part of the band plan for your ITU region (Settings).\n"
+#ifdef DT_LITEVNA
+                          "Hold the jog right or tap MODE for the next mode. Click the jog to nudge the TARGET, or tap it to type a frequency; RESET there puts it back.\n"
+#else
                           "Push the jog or tap MODE for the next mode. Roll the jog to nudge the TARGET, or tap it to type an exact frequency; RESET there puts it back.\n"
+#endif
                           "#TRIMMING\nSHORTEN: the dip is below your target, so the antenna is too long. LENGTHEN: it is too short.\n"
                           "#KEYS\nThe arrows step bands, BAND opens the list, SAVE keeps the result to compare later.";
   case V_MULTI:    return "#MULTI-BAND SCAN\nSweeps every band of a group, one at a time, and shows the best SWR and its frequency in each. Good for fan dipoles, EFHWs and verticals.\nGROUP picks HF, VHF/UHF, LoRa or other services. Select a band to open it in Antenna Check.";
@@ -473,7 +485,11 @@ static const char *dt_help_text(uint8_t view) {
                           "Length comes from the coax's velocity factor, so the right type matters.\n"
                           "Loss is one way through the whole run: on the band you last used, and for every band under TABLE. The LoRa rows need a LoRa / 33cm calibration.\n"
                           "If the far end reads as a SHORT, the length shown is the distance to it: look for a short or a crushed spot there.";
+#ifdef DT_LITEVNA
+  case V_CHART:    return "#CHARTS\nSWR, Smith and R + jX across the band. Click the jog to move the marker or tap the chart; its readings are at the top.\nHold the jog right or press CHART for the next chart. The arrows step bands.\n"
+#else
   case V_CHART:    return "#CHARTS\nSWR, Smith and R + jX across the band. Roll the jog to move the marker or tap the chart; its readings are at the top.\nPush the jog or press CHART for the next chart. The arrows step bands.\n"
+#endif
                           "On the Smith chart the green circle is SWR 2:1: inside it is under 2.";
   case V_SAVED:    return "#SAVED RESULTS\nResults you saved in Antenna Check. Select one to lay its curve under a live sweep and see what your last change did.";
   case V_SETTINGS: return "#SETTINGS\nReference 75 " OHM " is for TV coax and 75 " OHM " antennas: SWR and the Smith chart are worked out against 75 " OHM ". Calibrate with your normal 50 " OHM " LOAD as usual.\n"
@@ -809,7 +825,11 @@ static void dt_build_model(void) {
       M.swr = dt_swr_point(k);
       M.mk_f = getFrequency(k);
     }
+#ifdef DT_LITEVNA
+    M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Hold right: next chart";
+#else
     M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Push: next chart";
+#endif
     dt_set_keys(U.chart_adv ? "BACK" : "MENU", DT_KEY_DOWN, DT_KEY_UP, "CHART");
     break;
   }
