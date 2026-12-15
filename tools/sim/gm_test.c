@@ -2383,6 +2383,29 @@ static void t_cal_fits(void)
 // The dip finder on traces whose answer is known
 static void t_finder(void)
 {
+  begin("a real unit's curve: a 915 MHz stick read on a LiteVNA 64 (read off a photo of its screen), deeper above 3 GHz than where it is tuned");
+  {
+    static const float at[][2] = { { 100, 0 }, { 430, 0.2f }, { 560, 0.7f }, { 640, 2 }, { 720, 3.7f }, { 770, 4.5f }, { 800, 6.2f }, { 820, 6.9f }, { 840, 6.3f },
+      { 870, 4 }, { 920, 1.9f }, { 1000, 1 }, { 1100, 0.6f }, { 1300, 1 }, { 1500, 1.6f }, { 1750, 2.8f }, { 1850, 4.9f }, { 1900, 1.2f }, { 2100, 1.5f }, { 2400, 2.5f },
+      { 2600, 3.5f }, { 2685, 8.1f }, { 2750, 2 }, { 3000, 2.3f }, { 3300, 2.5f }, { 3500, 6 }, { 3584, 12.7f }, { 3680, 6 }, { 3850, 3.5f }, { 4535, 8.1f }, { 5000, 5 },
+      { 5541, 8.5f }, { 5750, 3 }, { 6001, 5 } };
+    static int16_t down[GRID_N];
+    static gm_dips_t dips;
+    gm_fit_t fit = { 0, 0, 0 };
+    gm_levels_t lv;
+    gm_answers_t ans = { .whole = 1, .region = 2, .shape = GM_SHAPE_STICK };
+    gm_id_t id;
+    for (int i = 0, j = 0; i < GRID_N; i++) {
+      float f = (float)grid[i] * 1e-3f;
+      while (f >= at[j + 1][0]) j++;
+      down[i] = (int16_t)(100 * (at[j][1] + (at[j + 1][1] - at[j][1]) * (f - at[j][0]) / (at[j + 1][0] - at[j][0])) + 0.5f);
+    }
+    CHECK(gm_find_dips(down, grid, GRID_N, &dips) == GM_OK && gm_levels(down, grid, GRID_N, &lv) == GM_OK && gm_identify(&fit, &dips, &lv, &ans, &id) == GM_OK, "the curve is taken");
+    CHECK(id.outcome == GM_ID_VERDICT && id.best < dips.n && abs((int)dips.dip[id.best < dips.n ? id.best : 0].khz - 820000) < 12000,
+          "named: %s, %u kHz", id_names[id.outcome], id.best < dips.n ? (unsigned)dips.dip[id.best].khz : 0);
+  }
+  end();
+
   begin("dip finder: a model dip between grid points is centred to 0.1 %, with its 2:1 width to 6 %");
   static int16_t down[GRID_N];
   static gm_dips_t dips, dips0;

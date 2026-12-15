@@ -758,12 +758,17 @@ GM_FN int gm_identify(const gm_fit_t *fit, const gm_dips_t *dips, const gm_level
   if (!fit || !lv || !id || !gm_dips_ok(dips) || !gm_answers_ok(ans)) return GM_E_ARG;
   if (!ans->whole) return GM_E_NOT_DONE;
   gm_id_t r = { GM_ID_NO_CLEAR_DIP, GM_DIPS_MAX, 0, 0, 0 };
-  // The dip a verdict is about: the deepest that is no echo. A dip at 3, 5, 7 ... times the lowest
+  // The dip a verdict is about: the lowest of class moderate or better that is no echo, unless the
+  // deepest is deeper by more than main_rel_cdb (an antenna often matches better by chance at some
+  // dip far above the one it is made for); with none of that class, the deepest. A dip at 3, 5, 7 ... times the lowest
   // strong dip that only a pair keeps from being an echo is named with that dip, never before it.
   int best = -1;
   for (int i = 0; i < dips->n; i++)
     if (gm_real(&dips->dip[i]) && !gm_wide(&dips->dip[i]) && !(dips->dip[i].flags & GM_DF_PAIR) &&
         (best < 0 || gm_y(dips->dip[i].depth) > gm_y(dips->dip[best].depth))) best = i;
+  for (int i = 0; i < best; i++)
+    if (gm_real(&dips->dip[i]) && !gm_wide(&dips->dip[i]) && !(dips->dip[i].flags & GM_DF_PAIR) && dips->dip[i].cls >= GM_DIP_MODERATE &&
+        gm_y(dips->dip[best].depth) - gm_y(dips->dip[i].depth) <= GM.main_rel_cdb) { best = i; break; }
   if (fit->bad) r.gates |= GM_G_CAL;
   if (fit->top_rough) r.gates |= GM_G_ROUGH_TOP;
   if (dips->comb == GM_COMB_BELOW) r.gates |= GM_G_BELOW;

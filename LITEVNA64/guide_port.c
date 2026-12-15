@@ -883,8 +883,8 @@ static GD_FN void gp_judge(void) {
   d->notes = (uint8_t)((v.len_matters ? GD_N_LENGTH : 0) | (v.no_dip_5g ? GD_N_NO_5G : 0));
 }
 // The survey is whole: what it shows, and the dips the graph numbers. Four at most: the one a
-// verdict would be about, the lowest strong one (an echo is called by it), and the deepest of the
-// others; none whose bottom is out of sight, or that is as wide as an octave. 0: the maths refused.
+// verdict would be about, the lowest strong one (an echo is called by it), the lowest of all, and
+// the deepest of the others; none whose bottom is out of sight, or that is as wide as an octave. 0: the maths refused.
 static GD_FN int gp_facts(void) {
   gd_data_t *d = &G.d;
   gm_dips_t *all = &gp_is.dips;
@@ -903,6 +903,7 @@ static GD_FN int gp_facts(void) {
     int best = -1;
     for (int i = 0; i < all->n; i++) {
       const gm_dip_t *p = &all->dip[i];
+      if (n == 2 && best >= 0) break;                     // (the third to be chosen is the lowest left)
       if ((chosen >> i & 1) || (p->flags & GM_DF_EDGE) || (p->hi_khz && (float)p->hi_khz >= GM.dip_wide_ratio * (float)p->lo_khz)) continue;
       if (i == id.best || i + 1 == all->base) { best = i; break; }
       if (best < 0 || p->depth > all->dip[best].depth) best = i;

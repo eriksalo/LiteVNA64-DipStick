@@ -1,89 +1,255 @@
-# LiteVNA 64 port of DipStick
+# DipStick for the LiteVNA 64
 
-**DipStick firmware for the Zeenko LiteVNA 64**: turn the LiteVNA into an easy
-handheld antenna analyzer. Pick a band, read the SWR, and let the calibration
-wizard walk you through OPEN, SHORT and LOAD.
+**Turn a Zeenko LiteVNA 64 into an easy handheld antenna analyzer.** Pick a
+band, read the SWR, and see whether to lengthen or shorten the antenna.
 
-This repository is a fork of
-[HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick)
-with one addition: the [`LITEVNA64/`](LITEVNA64/) directory, which makes
-DipStick run on the LiteVNA 64. The hardware side stands on
-[AetherVNA](https://github.com/aethersdr/AetherVNA), the AetherSDR project's
-open firmware for the LiteVNA 64. The request it answers is
-[DipStick issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
+**[User's guide (PDF)](doc/DipStick-LiteVNA64-Users-Guide.pdf)** |
+[Download V0.1](../../releases) |
+[Technical notes](LITEVNA64/README.md) |
+[Report a problem](../../issues)
 
-**Everything about the port is in [LITEVNA64/README.md](LITEVNA64/README.md)**:
-what works, what is different from the NanoVNA-H4, how to install, what happened
-when going back to the stock firmware was tried, and how to build.
+| Antenna Check | Antenna Guide (V0.2) | Tune Mode | Cable Check |
+|:---:|:---:|:---:|:---:|
+| ![Antenna Check on 20m: SWR 1.22, on target](doc/dt-lv/antenna-check.png) | ![The guide's answer: tuned for 915 MHz](doc/dt-lv/guide-verdict.png) | ![Tune Mode at 14.200 MHz](doc/dt-lv/tune.png) | ![Cable Check: 32.8 ft, open end](doc/dt-lv/cable-check.png) |
 
-## Status: experimental
+*Screens drawn by the firmware's own code in a PC simulator, with made-up
+measurements. Cable Check is from the NanoVNA-H4 build, which shares it.*
 
-- **Going back to the stock firmware failed on the one unit tried** (stock
-  v1.4.10 written through the bootloader stays blank; cause not known). The
-  bootloader is unharmed and DipStick can be written again. Flash this only
-  if you can live without the stock firmware for now.
-- **V0.1 runs on one real unit** (a LiteVNA 64 labelled HW version 64-0.3.1,
-  reporting hardware revision 2 over USB, coming from stock firmware v1.4.10). Screens, touch, jog, calibration and
-  Antenna Check work there. Readings have not been compared against another
-  instrument.
-- **LiteVNA 64 only.** Not the LiteVNA 62 or 67, and not any NanoVNA. The pin
-  map comes from AetherVNA, which was measured on a hardware revision 2 board
-  and not checked against any other.
-- **Known problem:** the USB console does not open from Windows. Measuring,
-  the touch screen and the jog do not need it.
-- This is not an official DipStick release. Report LiteVNA 64 problems
-  [here](../../issues), not to the DipStick project.
+## Read this first
 
-## What you get
+> **You may not be able to go back to the stock firmware.** On the one unit
+> tried, stock v1.4.10 was written in full through the bootloader and the screen
+> stayed blank. The cause is not known. The bootloader still worked, and
+> DipStick could be installed again. Install this only if you can live without
+> the stock firmware.
 
-DipStick's own screens, drawn one to one on the LiteVNA's 480 x 320 panel,
-held upright:
+- **It is experimental.** V0.1 has run on one real unit. V0.2 has run only in
+  the simulator. No reading has been compared with another instrument.
+- **LiteVNA 64 only.** Not the LiteVNA 62 or 67, and not any NanoVNA. The wiring
+  is known for hardware revision 2; the test unit is labelled HW version
+  64-0.3.1.
+- **Never connect PORT 1 to a radio, a router or anything powered.** It destroys
+  the input, and the unit cannot warn you.
+- This is not an official DipStick release, and it is not affiliated with Zeenko.
 
-- **Antenna Check**: big SWR at your target frequency, best SWR and where it
-  is, impedance, 2:1 bandwidth, and a lengthen / shorten hint
-- **Calibration wizard** by range: HF, VHF/UHF, LoRa/33cm, 1 to 3 GHz, or one band
-- **Multi-band scan**, **Tune Mode**, **SWR / Smith / R+jX charts**
-- **Cable Check** and **Coax Test**
-- Band presets from 160m to 23cm, LoRa, Airband, Marine, GMRS/FRS, CB, ADS-B
+## Contents
 
-What these do is described in DipStick's own README, kept here as
-[README-DipStick.md](README-DipStick.md), and in its
-[user manual](doc/DipStick-User-Manual.pdf) (written for the NanoVNA-H4).
+[What it does](#what-it-does) |
+[Which version](#which-version) |
+[Install](#install) |
+[First measurement](#first-measurement) |
+[Controls](#controls) |
+[Bands and calibration](#bands-and-calibration) |
+[Limits and known problems](#limits-and-known-problems) |
+[Troubleshooting](#troubleshooting) |
+[Build](#build) |
+[Repository](#repository) |
+[Changes from DipStick](#changes-from-dipstick) |
+[Licence](#licence-and-credits)
 
-Different on the LiteVNA 64: the jog has two directions only (click to move,
-hold right to select, hold left to go back), frequencies stop at 3 GHz, and
-there is no SD card backup, brightness setting or starter calibration yet.
+## What it does
 
-## Install in short
+| Screen | Use it to |
+|---|---|
+| **Antenna Guide** (V0.2) | Find out what an unknown antenna is tuned for, 100 MHz to 6 GHz |
+| **Antenna Check** | See SWR at your frequency, best SWR, impedance, 2:1 bandwidth and a lengthen / shorten hint |
+| **Multi-band Scan** | See the best SWR on every band of a group |
+| **Tune Mode** | Watch one frequency live while you adjust a tuner or a whip |
+| **SWR, Smith and R + jX charts** | See the whole band, with a marker |
+| **Cable Check** | Measure a coax: length, loss, and the distance to a short |
+| **Coax Test** | Measure an unmarked cable's impedance and velocity factor |
+| **Saved Results** | Lay an earlier curve under a live one (the newest ten are kept) |
+| **Calibrate** | Go through OPEN, SHORT and LOAD, with a check for wrong parts |
 
-1. Download the stock firmware for your unit first, from the "Latest firmware
-   and software" link on [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna),
-   and keep it. Having the file did not get the test unit back to stock (see
-   Status).
-2. Download `LiteVNA64_DipStick-V0.1.bin` and `lv_flash.py` from the
-   [Releases page](../../releases) (or build it: `sh LITEVNA64/compile.sh`,
-   needs `arm-none-eabi-gcc`).
-3. Switch the LiteVNA on with the jog pressed in: the screen stays blank and
-   Zeenko's bootloader is waiting.
-4. Send the file (Python 3 with `pyserial`; use your own port name):
-   `python lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin`
-   (add `--dry-run` first to check without writing).
+There are five themes, among them red for night and one for colour blindness.
+MODE targets and band edges follow ITU Region 1, 2 or 3.
 
-Zeenko's bootloader is never written. Read [LITEVNA64/README.md](LITEVNA64/README.md) before you flash:
-it has the cautions, in particular about keeping your hands off the jog while
-the unit restarts.
+## Which version
 
-## Branches
+| | V0.1 | V0.2-m1 |
+|---|---|---|
+| Get it | [Releases page](../../releases) | Build it from the `antenna-guide` branch |
+| Tested | On one real unit, by its owner | **Only in the PC simulator** |
+| Antenna Guide | No | What is this antenna. *Tune an antenna* is not built yet |
+| Holding the jog | Acts after half a second | Acts when you let go, after LET GO shows |
+| 2.4 GHz band | No | Yes |
+| About screen | Version | Version and build id |
 
-- `litevna64` (this one): the port, with this front page.
-- `litevna64-upstream`: the same port without this front page, kept clean for
-  a pull request to DipStick.
+The user's guide describes V0.2-m1 and says where V0.1 differs.
+
+## Install
+
+You need a USB **data** cable and a computer with Python 3. These are the steps
+for V0.1; for a V0.2 file use the newer `lv_flash.py` in `LITEVNA64/`, as the
+[user's guide](doc/DipStick-LiteVNA64-Users-Guide.pdf) (chapter 4) and the
+[technical notes](LITEVNA64/README.md#install) describe.
+
+1. Download the **stock firmware** for your unit from
+   [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna) and keep it. (It did
+   not bring the test unit back: see above.)
+2. Download `LiteVNA64_DipStick-V0.1.bin`, `lv_flash.py` and `SHA256SUMS.txt`
+   from the [Releases page](../../releases), and compare the checksum.
+3. `python -m pip install pyserial`
+4. **Unplug every other analyzer.** NanoVNA V2 types show the same USB id.
+5. Switch the unit off. **Push the jog straight in**, not to a side, and switch
+   on. The screen stays blank: the bootloader is waiting. Let go when the
+   computer shows a new serial port.
+6. Send the file, with your own port name. The second line is a rehearsal that
+   sends nothing:
+
+   ```
+   python lv_flash.py info  --port COM12
+   python lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin --dry-run
+   python lv_flash.py flash --port COM12 --file LiteVNA64_DipStick-V0.1.bin
+   ```
+7. **Keep your hands off the jog** until the menu shows.
+
+The bootloader itself is never written.
+
+> **If the unit shows up as `2e3c:df11` or "AT32 Bootloader DFU", send nothing.**
+> The jog was to one side at switch-on, and that loader can erase Zeenko's
+> bootloader. Switch off, unplug USB, and start again at step 5.
+
+## First measurement
+
+1. **Calibrate.** There is no calibration to begin with. Open **Calibrate**, pick
+   the range that holds your band, and measure OPEN, SHORT and LOAD.
+2. Press **ANTENNA CHECK**, then **BAND**, and pick your band.
+3. Connect the antenna to **PORT 1** and wait about five seconds.
+4. Read the big number, then the hint under it:
+
+| SWR | Rating | | Hint | What to do |
+|---|---|---|---|---|
+| up to 1.5 | GOOD | | SHORTEN | The antenna is too long |
+| up to 2.0 | OK | | LENGTHEN | The antenna is too short |
+| above 2.0 | HIGH | | ON TARGET | The length is right |
+
+Change a little at a time, and calibrate again when you change the cable or
+adapter.
+
+## Controls
+
+DipStick cannot read the jog being pushed in on this unit, so it uses left and
+right. Everything is on the touch screen too.
+
+| Jog | Action |
+|---|---|
+| Click left or right | Move |
+| Hold right until **LET GO** shows, then let go | Choose |
+| Hold left until **LET GO** shows, then let go | Go back |
+
+In V0.1 there is no LET GO bar: a hold acts by itself. Tap a title with a **?**
+for that screen's help.
+
+## Bands and calibration
+
+| Calibration range | Covers | Bands |
+|---|---|---|
+| HF all bands | 1.5 to 31 MHz | 160m to 10m, CB |
+| VHF / UHF | 45 to 475 MHz | 6m, 2m, 1.25m, 70cm, LoRa 433, Airband, MURS, Marine, GMRS/FRS |
+| LoRa / 33cm | 800 to 1000 MHz | 33cm, LoRa 868, LoRa 915, ADS-B 978 |
+| 1 to 3 GHz | 1 to 3 GHz | 23cm, ADS-B 1090, 2.4 GHz (V0.2) |
+| This band only | The band you picked | That band |
+
+Calibrations are kept when you switch off. The Antenna Guide makes and keeps one
+of its own.
+
+## Limits and known problems
+
+- Going back to the stock firmware failed on the one unit tried.
+- Frequencies stop at 3 GHz, except in the Antenna Guide (6 GHz).
+- A 201-point sweep takes 4 to 5 seconds (worked out, not timed on a unit).
+- The USB console does not open from Windows 11. Measuring and installing do not
+  need it.
+- PC programs such as NanoVNA-Saver are not supported.
+- There is no SD card backup, no brightness setting and no built-in starter
+  calibration.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| Blank screen at switch-on | Switch off, unplug USB, switch on with your hands off the jog |
+| Blank about ten seconds after plugging into a computer | The unit went to its bootloader. Switch off and on |
+| NO CAL | Calibrate the range that holds this band |
+| "That reads like a ..." while calibrating | The wrong part is on, or it is loose |
+| No load | Check the cable and the connector. WiFi and LoRa antennas often have an RP-SMA plug, which screws on but does not connect |
+| Not saved | The jog was held. Press REDO and leave it alone |
+| Taps land off | Settings > Touch calibration, with a fingernail |
+| Upside down | Settings > Screen |
+
+Chapter 15 of the user's guide has more. When you
+[report a problem](../../issues), say what Settings > About shows, the HW version
+on the back label, the band, and what was on PORT 1. Please report LiteVNA 64
+problems here, not to the DipStick project.
+
+## Build
+
+You need a POSIX shell with `awk`, and `arm-none-eabi-gcc`:
+
+```
+sh LITEVNA64/compile.sh
+```
+
+The firmware lands in `LITEVNA64/build/`. Set `CROSS` to the compiler's prefix if
+it is not on the PATH.
+
+| On the `antenna-guide` branch | |
+|---|---|
+| `GUIDE=0 sh LITEVNA64/compile.sh` | Build without the Antenna Guide |
+| `tools/sim/check_lv.sh` | Run the port's own code in the PC simulator (Linux or WSL). Ends in PASS or FAIL |
+| `python tools/check_lv_flash.py` | Check the flasher without a unit |
+| `python tools/lv_manual.py` | Rebuild the user's guide (needs reportlab and the DejaVu fonts) |
+
+## Repository
+
+This is a fork of
+[HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick),
+made in answer to its
+[issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
+
+| Path | What it is |
+|---|---|
+| [`LITEVNA64/`](LITEVNA64/) | The port, with its [technical notes](LITEVNA64/README.md): install details, safeguards, what to test |
+| `LITEVNA64/aether/` | [AetherVNA](https://github.com/aethersdr/AetherVNA)'s hardware layer, unchanged |
+| `vna_modules/dt_*` | DipStick's screens and analyzer, shared with the other models |
+| `tools/sim/` | The PC simulators |
+| `doc/` | User's guides and pictures |
+| [`README-DipStick.md`](README-DipStick.md) | DipStick's own README, for the NanoVNA models |
+
+| Branch | What it is |
+|---|---|
+| `litevna64` | V0.1, the released port |
+| `antenna-guide` | V0.2, in development |
+| `litevna64-upstream` | The port without this front page, for a pull request to DipStick |
+
+## Changes from DipStick
+
+This is a modified version of DipStick. Modified by Erik Salo, starting
+2026-12-12, from DipStick commit `0676c1e`. The git history has the date of
+every change.
+
+- Branch `litevna64`, 2026-12-12: added `LITEVNA64/`; changed
+  `vna_modules/dt_ui.c`; new front page (DipStick's own is now
+  `README-DipStick.md`).
+- Branch `antenna-guide`, from 2026-12-14, on top of that: changed `dt_ui.c`,
+  `dt_screens.c`, `dt_screens.h`, `dt_analyzer.c`, `dt_gfx.c` and `dt_gfx.h`;
+  added the Antenna Guide (`dt_guide*`), all in `vna_modules/`; added and changed
+  simulator and build checks in `tools/` and `.github/`; added the LiteVNA 64
+  user's guide.
+
+AetherVNA's files in `LITEVNA64/aether/` are unchanged.
 
 ## Licence and credits
 
-GPL v3 or later. DipStick is by
-[HamRadioDude](https://github.com/HamRadioDude), built on
-[NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) by DiSlord, from the original
-[NanoVNA](https://github.com/ttrftech/NanoVNA) by edy555. The LiteVNA 64
-hardware layer is [AetherVNA](https://github.com/aethersdr/AetherVNA),
-Copyright (C) 2026 the AetherSDR project. Not affiliated with Zeenko.
+**GPL v3 or later**, with no warranty. The full licence is in [LICENSE](LICENSE).
+
+- **DipStick** by [HamRadioDude](https://github.com/HamRadioDude) (Dude Tested)
+  and its [contributors](README-DipStick.md#contributors)
+- **[NanoVNA-D](https://github.com/DiSlord/NanoVNA-D)** by DiSlord, from the
+  original [NanoVNA](https://github.com/ttrftech/NanoVNA) by edy555
+- **[AetherVNA](https://github.com/aethersdr/AetherVNA)**, Copyright (C) 2026 the
+  AetherSDR project
+- **Screen fonts** have their own licences (SIL Open Font License 1.1, and the
+  DejaVu / Bitstream Vera licence for the Ohm sign): see
+  [vna_modules/FONTS-LICENSE.md](vna_modules/FONTS-LICENSE.md)

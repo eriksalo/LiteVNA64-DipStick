@@ -76,6 +76,7 @@ holds single-precision numbers, so 0.9 here is the nearest such number to 0.9.
 | `fit_gap_reach` | 3 | steps | ... 'nearby' being this many steps to each side of the deepest point. | guess, M3 |
 | `dip_cap_cdb` | 4000 | 0.01 dB | Deeper than this counts as this deep: below it the reading is noise. | notes; M2 |
 | `dip_moderate_cdb` | 600 | 0.01 dB | From this depth a dip is moderate (a verdict), below it weak. | plan D4 |
+| `main_rel_cdb` | 1000 | 0.01 dB | The dip named is the lowest of those a verdict can be about, unless the deepest is deeper than it by more than this. | guess, after a 915 MHz stick on a unit: 6.9 dB at 820 MHz, 12.7 dB at 3584 MHz; M4 |
 | `dip_strong_cdb` | 1000 | 0.01 dB | From this depth a dip is strong. Only a strong dip has echoes. | plan D4 |
 | `closeup_shift` | 0.006 | ratio | A close-up confirms a dip if its centre is within this of the survey's. | notes; M3 |
 | `closeup_drop_cdb` | 300 | 0.01 dB | ... and it is no shallower than the survey's by more than this. | notes; M3 |

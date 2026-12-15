@@ -224,7 +224,7 @@ enum { GM_ID_CAL_AGAIN, GM_ID_CHECK_PARTS, GM_ID_BELOW_100, GM_ID_SHORT, GM_ID_O
                                 // whatever the outcome, the screen says so, and a verdict has no confidence word
 typedef struct {
   uint8_t outcome;           // GM_ID_...
-  uint8_t best;              // GM_ID_VERDICT, GM_ID_WEAK: the deepest dip that is no echo and not too wide; else GM_DIPS_MAX
+  uint8_t best;              // GM_ID_VERDICT, GM_ID_WEAK: the dip it is about (main_rel_cdb); else GM_DIPS_MAX
   uint16_t gates;            // GM_G_...
   uint32_t khz;              // GM_ID_NO_CLEAR_DIP, GM_ID_DEEP_NO_DIP: the best spot; GM_ID_BELOW_100: the lowest dip; else 0
   int16_t down;              // ... and how far down there

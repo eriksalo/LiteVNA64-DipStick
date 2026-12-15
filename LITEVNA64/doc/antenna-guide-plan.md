@@ -116,7 +116,7 @@ Small label `TUNED FOR`, then the frequency alone in the title font (`915 MHz`, 
 - **Result code.** Every result screen (verdicts, I8 screens, T6, T9, `STOPPED G-nn`) ends in a one-line result code in the small font that begins with the short milestone string (D10).
 
 **D6. Graph.** Log-frequency axis, 100 MHz to 6 GHz across 296 px. One function pair maps kHz to x (from log f) and value to y; it is used by the live plot, the redraw, the landmark strip and the tap hit test. Dips go down; dashed "SWR 2" line; landmarks (144, 433, 868 or 915 by region, GPS, 2.4G, 5G).
-- Up to four numbered dips, numbered left to right, the deepest preselected. Under the graph a table of the same numbers (number, MHz, SWR, GOOD / OK / HIGH) replaces a single-dip readout. Two candidates closer than 10 px: only the deeper one is numbered.
+- Up to four numbered dips, numbered left to right, the one a verdict would be about preselected (the lowest clear one, unless another is far deeper: `main_rel_cdb`). Under the graph a table of the same numbers (number, MHz, SWR, GOOD / OK / HIGH) replaces a single-dip readout. Two candidates closer than 10 px: only the deeper one is numbered.
 - Click moves the selection and wraps. Hold right opens the close-up of the selected dip; hold right on the close-up continues to the verdict. Tap selects, second tap opens.
 - Drawing: each curve is at most 240 points (deepest value per group), sent as 32-point polylines that share their end point; nothing is drawn below 2 points. Budget 494 point values per curve, 988 on the tuning screen with two curves (limit 1,200).
 
@@ -245,6 +245,7 @@ The job engine of D8 and the rules above are in `LITEVNA64/guide_port.c`, and ru
 - **A part that reads like another** stays on its step with the existing warning box. IGNORE, by touch, goes on all the same.
 - **The survey** corrects each point as it comes from the standards in flash; no calibration is copied to RAM. Points that stand alone against the curve through their four neighbours are read again, up to twice each and 64 readings in all (the outlier re-measure of D3).
 - **The outcome** is worked out with the jog let go, after the marker is written: `gm_cal_fits`, `gm_find_dips`, `gm_levels`, `gm_short_like`, the comparison with the empty port, then `gm_identify` and `gm_classify`, again each time the length is answered or another dip is chosen. Four dips at most are numbered: the one the verdict is about, the lowest strong one, then the deepest.
+- **The lowest dip, not the deepest.** The first antenna on the unit, a 915 MHz stick, read SWR 2.6 at about 820 MHz and SWR 1.6 at 3584 MHz, and the guide, which then went by depth alone, named 3584 MHz and did not even number the other. Now the lowest clear dip is named unless one above it is more than 10 dB deeper, and the lowest dip always has a number. The curve is a case of `gm_test.c`.
 - **The graph always comes first**, also when there is no dip; its key then says WHAT IS IT. BACK from an outcome is the graph.
 - **One more outcome**, `I8k` NO SINGLE DIP, for a reading that takes in a lot somewhere with no dip there.
 - **Rows that lead to tuning are hidden** but for the one on the first screen, which says that it is not built, before any question is asked.

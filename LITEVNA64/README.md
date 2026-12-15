@@ -282,9 +282,10 @@ board in the PC simulator and ends in PASS or FAIL.
 
 ### The Antenna Guide
 
-**What is this antenna works from end to end, in the PC simulator. It has
-never run on a unit, and every figure that decides a verdict is a starting
-guess until it has.** `doc/antenna-guide-plan.md` is the plan.
+**What is this antenna works from end to end in the PC simulator. On a unit
+it has calibrated and measured one antenna so far (build 25DBC9A), and named
+the wrong dip of it, which is corrected since. Every figure that decides a
+verdict is a starting guess.** `doc/antenna-guide-plan.md` is the plan.
 
 The main menu's first row, Antenna Guide > What is this antenna, asks what
 the connector and the shape are, and says when an adapter is needed (a HOLE
