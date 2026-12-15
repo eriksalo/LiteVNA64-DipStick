@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PICTURES = ROOT / "doc" / "dt-lv"
 NAME = "Erik's Guided Edition"
 TITLE = f"DipStick for the LiteVNA 64, {NAME}: User's Guide"
-EDITION = "Revision 3 · December 15, 2026 · Firmware V0.2-m1, with notes for V0.1"
+EDITION = "Revision 4 · December 15, 2026 · Firmware V0.2-m1, with notes for V0.1"
 REPO = "https://github.com/eriksalo/LiteVNA64-DipStick"
 
 INK, MUTED, RULE = HexColor("#1b1b1b"), HexColor("#5c5c5c"), HexColor("#d4d4d4")
@@ -167,7 +167,7 @@ class Guide(BaseDocTemplate):
                      "pick a band, read the SWR, and see whether to lengthen or shorten."):
             c.drawString(0.85 * inch, y, line); y -= 15
         c.setFillColor(HexColor("#ff9d2e")); y -= 12
-        for line in ("EXPERIMENTAL. V0.1 and V0.2-m1 have each run on one unit, the same one.",
+        for line in ("EXPERIMENTAL. V0.1 has run on three units, V0.2-m1 on one of them.",
                      "Going back to the stock firmware failed on the one unit tried: read chapter 4 first."):
             c.drawString(0.85 * inch, y, line); y -= 15
         c.setFillColor(HexColor("#b8b8b8")); c.setFont("DV", 8)
@@ -225,7 +225,7 @@ def ch_about() -> list[Flowable]:
           "released: you build it from source. The file on the Releases page is **V0.1**. Where the two differ, the guide "
           "says so. Settings > About shows which one your unit runs."),
         *table(["", "V0.1 (Releases page)", "V0.2-m1 (build from source)"], [
-            ["**Tested**", "On one real unit, by its owner. No reading was compared with another instrument", "In a PC simulator, and briefly on the same unit: it installs, makes the guide's calibration and measures antennas"],
+            ["**Tested**", "On three real units, by their owners. No reading was compared with an independent instrument", "In a PC simulator, and briefly on one of those units: it installs, makes the guide's calibration and measures antennas"],
             ["**Antenna Guide**", "No: the menu has nine rows", "Yes: What is this antenna. Tune an antenna is not built yet"],
             ["**Holding the jog**", "Acts after half a second, while you hold", "Acts when you **let go**, after LET GO shows"],
             ["**2.4 GHz band**", "No", "Yes"],
@@ -236,8 +236,9 @@ def ch_about() -> list[Flowable]:
           "The Cable Check and Coax Test pictures come from the NanoVNA-H4 build, which shares those screens."),
         *h2("1.2  Will it work on my unit?"),
         *bullets("**LiteVNA 64 only.** Not the LiteVNA 62 or 67, and not any NanoVNA.",
-                 "The wiring was worked out on a board of **hardware revision 2**. The one unit V0.1 ran on is labelled "
-                 "**HW version 64-0.3.1**. No other version has been checked.",
+                 "Look at the HW version on the back label. Owners report V0.1 working on **64-0.3**, **64-0.3.1** and **64-0.3.2**. "
+                 "**64-0.3.3** has no report yet: if you try it, please say how it went.",
+                 "The Antenna Guide has run on 64-0.3.1 only.",
                  "It measures from **50 kHz to 3 GHz**, and to 6 GHz in the Antenna Guide only."),
     ]
 
@@ -283,15 +284,17 @@ def ch_install() -> list[Flowable]:
     return [
         *h1("4  Installing the firmware"),
         note("WARNING", "**You may not be able to go back.** On the one unit tried, the stock firmware v1.4.10 was written in full and "
-             "the screen stayed blank. The cause is not known. DipStick could be installed again. Install it only if you can "
-             "live without the stock firmware."),
+             "the screen stayed blank. The cause is not known. DipStick could be installed again. One possible cause, not proven, is "
+             "that saving a calibration overwrites something the stock firmware needs. Install it only if you can live without the stock firmware."),
+        note("CAUTION", "**Coming from AetherVNA or MafiaVNA64?** DipStick saves in the same place and can overwrite their calibrations. "
+             "Expect to calibrate again if you go back to one of them."),
         *h2("4.1  What you need"),
         *bullets("A LiteVNA 64, charged, and a USB cable that carries data.",
                  "A computer (Windows, Linux or macOS) with **Python 3** and pyserial: `python -m pip install pyserial`",
                  f"`LiteVNA64_DipStick-V0.1.bin` and `lv_flash.py` from the Releases page at {REPO.removeprefix('https://')}, or a V0.2 file you built (4.5).",
                  "The stock firmware for your unit, from Zeenko's LiteVNA page (zeenko.tech/litevna). Keep it."),
         *h2("4.2  Start the bootloader"),
-        *steps("**Unplug every other analyzer.** All NanoVNA V2 types show the same USB id as this bootloader.",
+        *steps("**Unplug every other analyzer.** All NanoVNA V2 types show the same USB id as this bootloader, and the script does not check the model.",
                "Switch the unit off and connect it to the computer.",
                "**Push the jog straight in**, not to a side, and switch on. The screen stays blank: that is right.",
                "Let go as soon as the computer shows a new serial port: `COM12` or similar on Windows, `/dev/ttyACM0` or similar on Linux."),
@@ -696,7 +699,7 @@ def ch_reference() -> list[Flowable]:
             ["PC programs", "Only the USB console below. NanoVNA-Saver and similar programs are not supported"],
         ], [1, 2.6]),
         *h2("16.4  USB console"),
-        p("A serial terminal at the unit's port, from Linux. It does not open from Windows 11."),
+        p("A serial terminal at the unit's port, from Linux or macOS. It does not open from Windows 11."),
         *table(["Command", "What it does"], [
             ["`help`, `version`", "Lists the commands; says which build runs"],
             ["`capture`", "Sends the screen as text. AetherVNA's `host/screenshot.py` turns it into a picture"],

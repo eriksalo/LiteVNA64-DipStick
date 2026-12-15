@@ -20,14 +20,19 @@ simulator. The measurements in them are made up.*
 > **You may not be able to go back to the stock firmware.** On the one unit
 > tried, stock v1.4.10 was written in full through the bootloader and the screen
 > stayed blank. The cause is not known. The bootloader still worked, and
-> DipStick could be installed again. Install this only if you can live without
-> the stock firmware.
+> DipStick could be installed again. One possible cause, **not proven**, is that
+> saving a calibration overwrites something the stock firmware needs. Install this
+> only if you can live without the stock firmware.
 
-- **It is experimental.** V0.1 and V0.2-m1 have each run on one real unit, the
-  same one. No reading has been compared with another instrument.
-- **LiteVNA 64 only.** Not the LiteVNA 62 or 67, and not any NanoVNA. The wiring
-  is known for hardware revision 2; the test unit is labelled HW version
-  64-0.3.1.
+- **It is experimental.** V0.1 has run on three real units, V0.2-m1 on one. No
+  reading has been compared with an independent instrument.
+- **LiteVNA 64 only.** Owners report V0.1 working on HW versions 64-0.3, 64-0.3.1
+  and 64-0.3.2. **64-0.3.3 is common and has no report yet.** Not the LiteVNA 62
+  or 67, and not any NanoVNA.
+- **The installer does not check the model.** NanoVNA V2 types show the same USB
+  id, so unplug every other analyzer before you send a file.
+- **It can overwrite the saved calibrations of AetherVNA and MafiaVNA64,** which
+  use the same storage. Expect to calibrate again if you go back to one of them.
 - **Never connect PORT 1 to a radio, a router or anything powered.** It destroys
   the input, and the unit cannot warn you.
 - **Unofficial.** "Erik's Guided Edition" is the name of this fork, by Erik Salo.
@@ -79,12 +84,21 @@ new here.
 
 ### Tested so far
 
-On one LiteVNA 64 (HW version 64-0.3.1):
+**V0.1, on three units.** The second and third were tested by their owners, with
+V0.1 as [sent to the DipStick project](https://github.com/HamRadioDude/NanoVNA-DipStick/pull/150):
+
+| HW version | Result |
+|---|---|
+| 64-0.3.1 | Menus, touch, jog, calibration and Antenna Check work |
+| 64-0.3 | The same works, and settings survive a restart. A 50 ohm load reads SWR 1.00 at 915 MHz |
+| 64-0.3.2 | Screen, touch, menus and LoRa / 33cm calibration work; the jog was not tested. SWR from 889 to 941 MHz within 0.03 of MafiaVNA64 on the same antenna. Both use AetherVNA's hardware code, so this is not an independent check |
+| 64-0.3.3 | **No report yet.** [Tell us](../../issues) if you try it |
+
+**V0.2-m1, on the 64-0.3.1 unit only:**
 
 | | Result |
 |---|---|
-| V0.1 | Menus, touch, jog, calibration and Antenna Check work |
-| V0.2-m1 | Installs, makes the guide's calibration, and measures from 100 MHz to 6 GHz |
+| Antenna Guide | Installs, makes the guide's calibration, and measures from 100 MHz to 6 GHz |
 | A second antenna | One clean dip at 2558 MHz, as a 2.4 GHz WiFi antenna would show |
 | A stick labelled 915 MHz | Dip at 809 MHz, SWR 3.0. **Not explained yet:** the antenna or the reading |
 
@@ -136,7 +150,7 @@ MODE targets and band edges follow ITU Region 1, 2 or 3.
 | | V0.1 | V0.2-m1 |
 |---|---|---|
 | Get it | [Releases page](../../releases) | Build it from the `antenna-guide` branch |
-| Tested | On one real unit, by its owner | In the PC simulator, and briefly on the same unit: [see below](#tested-so-far) |
+| Tested | On three real units, by their owners: [see above](#tested-so-far) | In the PC simulator, and briefly on one of those units |
 | Antenna Guide | No | What is this antenna. *Tune an antenna* is not built yet |
 | Holding the jog | Acts after half a second | Acts when you let go, after LET GO shows |
 | 2.4 GHz band | No | Yes |
@@ -226,8 +240,8 @@ of its own.
 - Going back to the stock firmware failed on the one unit tried.
 - Frequencies stop at 3 GHz, except in the Antenna Guide (6 GHz).
 - A 201-point sweep takes 4 to 5 seconds (worked out, not timed on a unit).
-- The USB console does not open from Windows 11. Measuring and installing do not
-  need it.
+- The USB console works from Linux and macOS but does not open from Windows 11.
+  Measuring and installing do not need it.
 - PC programs such as NanoVNA-Saver are not supported.
 - There is no SD card backup, no brightness setting and no built-in starter
   calibration.
