@@ -1,0 +1,2 @@
+# Run by sh under Linux and WSL, also from a Windows checkout: always LF
+compile.sh text eol=lf

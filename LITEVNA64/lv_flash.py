@@ -13,8 +13,11 @@ The bootloader itself (0x08000000-0x08003FFF) is never written: images start at 
 
 check says what a file is (build, kind, size, CRC32, SHA-256) and needs neither a unit nor
 pyserial. flash says the same before it sends anything, and refuses the eraser and files it
-does not know unless told otherwise. info and flash open only a port that shows the
-bootloader's USB id (04b4:0008), unless --force-port is given, and never the ROM loader's.
+does not know unless told otherwise. A file of a V0.2 build or later must have its SHA-256
+beside it (compile.sh writes it), or --no-checksum must be given. info and flash open only a
+port that shows the bootloader's USB id (04b4:0008), unless --force-port is given, and never
+the ROM loader's. That id is the one every analyzer of the NanoVNA V2 family shows, in its
+bootloader and in normal use: unplug any other analyzer first.
 """
 from __future__ import annotations
 
@@ -41,8 +44,10 @@ REG_NAMES = {0xF0: "device variant", 0xF1: "protocol version", 0xF2: "hardware r
              0xF3: "firmware major", 0xF4: "firmware minor"}
 
 ROM_LOADER_VID_PID = "2e3c:df11"     # the processor's own ROM loader: nothing is ever sent to it
-BOOTLOADER_VID_PID = "04b4:0008"     # Zeenko's bootloader as --list shows it (recorded from one unit; the NanoVNA V2 id)
+BOOTLOADER_VID_PID = "04b4:0008"     # Zeenko's bootloader as --list shows it (recorded from one unit). It is the NanoVNA V2
+#                                      id: other units of that family show it too, so it does not prove a LiteVNA 64
 FIRMWARE_VID_PID = "1209:0001"       # the unit running DipStick or AetherVNA: its console, not a port to send a file to
+#                                      (a test id that other devices may use as well)
 
 # The line the console's `version` command prints, as it lies inside every image: build and build id.
 TAG = re.compile(rb"DipStick for LiteVNA 64 ([\w.+-]{1,11}) ([\w.+-]{1,40}) \(hardware layer: AetherVNA\)")
@@ -198,8 +203,11 @@ def expected_sums(path: Path) -> list[tuple[str, str]]:
     return expected
 
 
-def verify_sums(path: Path, facts: ImageFacts) -> None:
-    """Refuse a file whose SHA-256 is not the one written down beside it."""
+def verify_sums(path: Path, facts: ImageFacts, no_checksum: bool) -> None:
+    """Refuse a file whose SHA-256 is not the one written down beside it, and a V0.2 file with none beside it.
+
+    Nothing inside an image says how long it must be, so a file cut short after its tag looks like a whole one.
+    """
     expected = expected_sums(path)
     for source, value in expected:
         if value != facts.sha256:
@@ -207,6 +215,10 @@ def verify_sums(path: Path, facts: ImageFacts) -> None:
                              "the file is damaged or is not the one that was built")
         log.info("checksum matches %s", source)
     if facts.tagged and not expected:
+        if not no_checksum:
+            raise ValueError(f"no checksum beside the file, so nothing says the file is whole. Nothing sent. Put "
+                             f"{path.name}.sha256 (compile.sh writes it) beside the file, or add --no-checksum "
+                             "if you are sure the file is whole")
         log.warning("warning: no checksum beside the file (compile.sh writes %s.sha256), "
                     "so nothing here says the file is whole", path.name)
 
@@ -249,21 +261,22 @@ def check_image(image: bytes) -> None:
     log.info("image: %d bytes, stack 0x%08x, start 0x%08x", len(image), stack, entry)
 
 
-def examine(path: Path) -> tuple[bytes, ImageFacts]:
+def examine(path: Path, no_checksum: bool = False) -> tuple[bytes, ImageFacts]:
     """Read a file, say what it is, and stop if its checksum or its shape is wrong. Needs no unit."""
     image = path.read_bytes()
     facts = identify_image(image)
     report_image(path, facts)
-    verify_sums(path, facts)
+    verify_sums(path, facts, no_checksum)
     check_image(image)
     if facts.tagged and facts.kind == "firmware":
-        log.info("after the restart Unit check must show BUILD %s IMAGE CRC %s", facts.tag, facts.crc32)
+        build, build_id = facts.tag.split(" ", 1)
+        log.info("after the restart Settings > About must show: LiteVNA 64 port %s, and under it: build %s", build, build_id)
     return image, facts
 
 
-def check(path: Path) -> bool:
+def check(path: Path, no_checksum: bool = False) -> bool:
     """The offline action: true only for a DipStick firmware this script can name."""
-    _, facts = examine(path)
+    _, facts = examine(path, no_checksum)
     if facts.kind == "firmware":
         log.info("check passed: a DipStick firmware")
         return True
@@ -332,18 +345,23 @@ def find_port(serial_module: Any, device: str) -> Any:
 
 def check_port(device: str, vid_pid: str, force: bool) -> None:
     """Say which USB device a port is, and refuse the ones that must not be written to."""
+    vid_pid = vid_pid.lower()
     log.info("port %s: VID:PID %s", device, vid_pid or "not known (the system lists it, but not as a USB port)")
-    if vid_pid == ROM_LOADER_VID_PID:
+    if vid_pid == ROM_LOADER_VID_PID.lower():
         raise RuntimeError(f"{vid_pid} is the processor's own ROM loader, not Zeenko's bootloader: nothing is sent to it. "
                            "Switch off, unplug USB, switch on")
-    if BOOTLOADER_VID_PID and vid_pid != BOOTLOADER_VID_PID.lower():
-        if vid_pid == FIRMWARE_VID_PID and not force:
-            raise RuntimeError(f"{vid_pid} is the unit running its firmware, not the bootloader "
-                               f"({BOOTLOADER_VID_PID.lower()}). Nothing sent. Switch off, then on with the jog pressed in")
+    if vid_pid != BOOTLOADER_VID_PID.lower():
+        if vid_pid == FIRMWARE_VID_PID.lower() and not force:
+            raise RuntimeError(f"{vid_pid} is the id of a unit running DipStick or AetherVNA, not of the bootloader "
+                               f"({BOOTLOADER_VID_PID.lower()}). Nothing sent. Switch off, then on with the jog pushed "
+                               "straight in")
         if not force:
             raise RuntimeError(f"the bootloader is {BOOTLOADER_VID_PID.lower()} and this port is not. Nothing sent. "
                                "To use it all the same, add --force-port")
         log.warning("warning: using a port that is not the bootloader's %s", BOOTLOADER_VID_PID.lower())
+    else:
+        log.info("that is the id of a NanoVNA V2 family bootloader, which the LiteVNA 64's is: "
+                 "make sure no other analyzer is plugged in")
 
 
 def open_port(device: str, force: bool) -> serial.Serial:
@@ -359,9 +377,10 @@ def flash(port: serial.Serial, image: bytes, dry_run: bool) -> None:
     for reg, value in identity.items():
         log.info("%-17s 0x%02x", REG_NAMES[reg], value)
     if not in_bootloader(identity):
-        raise RuntimeError("the unit is running its firmware, not the bootloader: switch it on with the jog pressed in")
+        raise RuntimeError("the unit is running its firmware, not the bootloader: switch it on with the jog pushed straight in")
     if dry_run:
-        log.info("dry run: bootloader found, %d bytes would be written at 0x%08x; nothing sent", len(image), FLASH_START)
+        log.info("dry run: a bootloader answered (it was asked what it is, nothing else was sent); "
+                 "%d bytes would be written at 0x%08x; nothing written", len(image), FLASH_START)
         return
     port.write(b"\x22\xe0" + FLASH_START.to_bytes(4, "little"))
     for offset in range(0, len(image), BLOCK):
@@ -370,12 +389,15 @@ def flash(port: serial.Serial, image: bytes, dry_run: bool) -> None:
             raise TimeoutError(f"no answer after the block at offset {offset}: the image is incomplete, "
                                "leave the unit in the bootloader and send a file again")
         log.info("written %d / %d", min(offset + BLOCK, len(image)), len(image))
+    log.info("all of it is written. The unit restarts now: keep your hands off the jog until the menu shows")
     port.write(bytes([0x20, 0xEF, 0x5E]))    # restart into the new firmware
     log.info("done: the unit is restarting")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # No shortened options: --force must not be taken for --force-port
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     parser.add_argument("action", nargs="?", choices=["check", "info", "flash"])
     parser.add_argument("--list", action="store_true", help="list the serial ports with VID:PID and description, and stop")
     parser.add_argument("--port", help="serial port, e.g. COM12 or /dev/ttyACM0 (info, flash)")
@@ -386,6 +408,8 @@ def main() -> int:
                         help="send the eraser, which clears every saved calibration and setting")
     parser.add_argument("--allow-unknown", action="store_true",
                         help="send a file this script cannot name, stock firmware for one")
+    parser.add_argument("--no-checksum", action="store_true",
+                        help="take a V0.2 file that has no .sha256 beside it, though nothing then says it is whole")
     parser.add_argument("--force-port", action="store_true",
                         help="use a port whose VID:PID is not the bootloader's (never the ROM loader's)")
     args = parser.parse_args()
@@ -400,7 +424,7 @@ def main() -> int:
         if args.list:
             list_ports(load_serial())
         elif args.action == "check":
-            return 0 if check(args.file) else 1
+            return 0 if check(args.file, args.no_checksum) else 1
         elif args.action == "info":
             with open_port(args.port, args.force_port) as port:
                 identity = read_identity(port)
@@ -408,7 +432,7 @@ def main() -> int:
                     log.info("%-17s 0x%02x", REG_NAMES[reg], value)
                 log.info("mode: %s", "bootloader" if in_bootloader(identity) else "firmware running")
         else:
-            image, facts = examine(args.file)
+            image, facts = examine(args.file, args.no_checksum)
             refuse_unwanted(facts, args.allow_eraser, args.allow_unknown)
             if args.port is None:
                 log.info("dry run: the file can be sent; no --port given, so no unit was looked at; nothing sent")

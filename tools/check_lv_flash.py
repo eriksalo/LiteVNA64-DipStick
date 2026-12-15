@@ -119,9 +119,14 @@ class FlasherCase(unittest.TestCase):
         self.folder = Path(folder.name)
         self.log = self.folder / "port.log"
 
-    def put(self, image: bytes, name: str = "image.bin") -> Path:
+    def put(self, image: bytes, name: str = "image.bin", with_sum: bool = True) -> Path:
+        """Write an image and, as compile.sh does, its SHA-256 beside it."""
         path = self.folder / name
         path.write_bytes(image)
+        if with_sum:
+            self.put_sum(path)
+        else:
+            path.with_name(path.name + ".sha256").unlink(missing_ok=True)
         return path
 
     def put_sum(self, path: Path, digest: str | None = None, listed_as: str | None = None, shared: bool = False) -> None:
@@ -170,21 +175,57 @@ class FlasherCase(unittest.TestCase):
 class Identity(FlasherCase):
     def test_firmware_with_its_checksum_passes(self) -> None:
         image = firmware_image()
-        self.put_sum(self.put(image))
         said = self.assert_kind(image, "firmware", passes=True)
         self.assertIn("tag      V0.2-t 0A1B2C3-fw\n", said)
         self.assertIn(f"size     {len(image)} bytes\n", said)
+        self.assertIn(f"CRC32    {zlib.crc32(image):08X}\n", said)
         self.assertIn(f"SHA-256  {hashlib.sha256(image).hexdigest().upper()}\n", said)
-        self.assertIn(f"after the restart Unit check must show BUILD V0.2-t 0A1B2C3-fw IMAGE CRC {zlib.crc32(image):08X}\n", said)
+        # What the unit's About screen shows of a build (dt_screens.c, build_about): no screen that is not there
+        self.assertIn("after the restart Settings > About must show: LiteVNA 64 port V0.2-t, and under it: build 0A1B2C3-fw\n", said)
+        self.assertNotIn("Unit check", said)
         self.assertIn("checksum matches image.bin.sha256", said)
         self.assertNotIn("warning", said)
         self.assert_dry_run(image, True)
 
-    def test_no_checksum_beside_a_new_image_is_said(self) -> None:
+    def test_a_new_image_with_no_checksum_beside_it_is_refused(self) -> None:
+        """Nothing in an image says how long it must be: a file cut short after its tag looks whole."""
         whole = firmware_image()
         for image in (whole, whole[:2048]):
-            said = self.assert_kind(image, "firmware", passes=True)
-            self.assertIn("warning: no checksum beside the file", said)
+            with self.subTest(size=len(image)):
+                path = self.put(image, with_sum=False)
+                for args in (["check"], ["flash", "--dry-run"]):
+                    code, said = self.run_flasher(*args, "--file", path)
+                    self.assertEqual(code, 1, said)
+                    self.assertIn("kind     firmware\n", said)
+                    self.assertIn("error: no checksum beside the file", said)
+                    self.assertIn("--no-checksum", said)
+                    self.assertNotIn("check passed", said)
+                    self.assertNotIn("the file can be sent", said)
+                    code, said = self.run_flasher(*args, "--no-checksum", "--file", path)
+                    self.assertEqual(code, 0, said)
+                    self.assertIn("warning: no checksum beside the file", said)
+        # The half file beside the checksum of the whole one, as a download cut short would lie
+        path = self.put(whole[:2048], with_sum=False)
+        self.put_sum(path, hashlib.sha256(whole).hexdigest())
+        for flags in ([], ["--no-checksum"]):
+            code, said = self.run_flasher("check", *flags, "--file", path)
+            self.assertEqual(code, 1, said)
+            self.assertIn("the SHA-256 does not match", said)
+
+    def test_a_file_from_before_v02_needs_no_checksum(self) -> None:
+        path = self.put(make_image("V0.1 Dec 12 2026 09:32:12", "V0.1"), with_sum=False)
+        code, said = self.run_flasher("flash", "--dry-run", "--allow-unknown", "--file", path)
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("checksum", said)
+
+    def test_options_are_not_shortened(self) -> None:
+        """--force must not be taken for --force-port, nor --allow for one of the two."""
+        path = self.put(firmware_image())
+        for short in ("--force", "--allow-e", "--no-check", "--dry"):
+            with self.subTest(option=short):
+                code, said = self.run_flasher("flash", "--dry-run", "--file", path, short)
+                self.assertEqual(code, 2, said)
+                self.assertIn("unrecognized arguments", said)
 
     def test_dirty_and_nogit_builds_are_marked(self) -> None:
         self.assertIn("warning: built from sources with changes", self.assert_kind(firmware_image("0A1B2C3-dirty-fw"), "firmware", passes=True))
@@ -242,7 +283,7 @@ class Identity(FlasherCase):
     def test_wrong_checksum_is_refused(self) -> None:
         for shared in (False, True):
             with self.subTest(shared=shared):
-                path = self.put(firmware_image())
+                path = self.put(firmware_image(), with_sum=False)
                 self.put_sum(path, "0" * 64, shared=shared)
                 for args in (["check"], ["flash", "--dry-run", "--allow-unknown", "--allow-eraser"]):
                     code, said = self.run_flasher(*args, "--file", path)
@@ -254,9 +295,9 @@ class Identity(FlasherCase):
                 path.with_name("SHA256SUMS.txt" if shared else "image.bin.sha256").unlink()
 
     def test_checksum_list_names_follow_the_file_system(self) -> None:
-        path = self.put(firmware_image())
+        path = self.put(firmware_image(), with_sum=False)
         self.put_sum(path, "0" * 64, listed_as="IMAGE.BIN", shared=True)
-        code, said = self.run_flasher("check", "--file", path)
+        code, said = self.run_flasher("check", "--no-checksum", "--file", path)
         if os.path.normcase("A") == "a":
             self.assertEqual(code, 1, said)
             self.assertIn("the SHA-256 does not match", said)
@@ -323,13 +364,16 @@ class Ports(FlasherCase):
 
     def test_flash_sends_the_v2_protocol_bytes(self) -> None:
         path = self.put(make_image("V0.2-t 0A1B2C3-fw", "V0.2-t", size=4873))
-        self.put_sum(path)
         code, said = self.run_flasher("flash", "--port", f" {BOOT_PORT.lower() if ON_WINDOWS else BOOT_PORT} ", "--file", path, modules=self.modules)
         self.assertEqual(code, 0, said)
         self.assertEqual(self.port_log()[0], f"open {BOOT_PORT}")
         self.assertEqual(self.sent(), wire_bytes(path.read_bytes()))
         self.assertLess(said.index(f"port {BOOT_PORT}: VID:PID 04b4:0008"), said.index("written "))
         self.assertLess(said.index("kind     firmware"), said.index(f"port {BOOT_PORT}"))
+        # The restart is the moment a held jog starts the ROM loader: the warning comes before it
+        self.assertIn("NanoVNA V2 family bootloader", said)
+        self.assertLess(said.index("keep your hands off the jog until the menu shows"), said.index("done: the unit is restarting"))
+        self.assertEqual(self.port_log()[-1], "write 20ef5e")
 
     def test_dry_run_and_info_only_ask_who_is_there(self) -> None:
         path = self.put(firmware_image())
@@ -340,6 +384,9 @@ class Ports(FlasherCase):
                 self.assertEqual(code, 0, said)
                 self.assertIn(f"port {BOOT_PORT}: VID:PID 04b4:0008", said)
                 self.assertEqual(self.sent(), ASK_IDENTITY)
+                self.assertNotIn("nothing sent", said)      # the question was sent, and the dry run says so
+                if action[0] == "flash":
+                    self.assertIn("it was asked what it is, nothing else was sent", said)
 
     def test_a_port_that_is_not_the_bootloaders_is_opened_only_when_forced(self) -> None:
         path = self.put(firmware_image())
@@ -353,11 +400,51 @@ class Ports(FlasherCase):
                     self.assertIn("Nothing sent", said)
                     self.assertEqual(self.port_log(), [])
         code, said = self.run_flasher("info", "--port", RUNNING_PORT, modules=self.modules)
-        self.assertIn("is the unit running its firmware, not the bootloader (04b4:0008)", said)
+        self.assertIn("is the id of a unit running DipStick or AetherVNA, not of the bootloader (04b4:0008)", said)
+        self.assertIn("with the jog pushed straight in", said)
         code, said = self.run_flasher("info", "--port", PLAIN_PORT, "--force-port", modules=self.modules)
         self.assertEqual(code, 0, said)
         self.assertIn("warning: using a port that is not the bootloader's 04b4:0008", said)
         self.assertEqual(self.sent(), ASK_IDENTITY)
+
+    def test_force_port_leaves_the_file_rules_alone(self) -> None:
+        """--force-port is about the port only: a file that is refused without it is refused with it, unopened."""
+        eraser = self.put(make_image("V0.2-t 0A1B2C3-eraser", "V0.2-t", ERASER_TEXT), "eraser.bin")
+        unsummed = self.put(firmware_image(), "unsummed.bin", with_sum=False)
+        for path, why in ((self.put(make_image(), "unknown.bin"), "--allow-unknown"), (eraser, "--allow-eraser"),
+                          (unsummed, "--no-checksum")):
+            for device in (PLAIN_PORT, BOOT_PORT):
+                with self.subTest(file=path.name, device=device):
+                    code, said = self.run_flasher("flash", "--port", device, "--force-port", "--file", path, modules=self.modules)
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(why, said)
+                    self.assertEqual(self.port_log(), [])
+
+    def test_force_port_on_running_firmware_only_asks_who_is_there(self) -> None:
+        for device in (RUNNING_PORT, PLAIN_PORT):
+            with self.subTest(device=device):
+                self.log.unlink(missing_ok=True)
+                code, said = self.run_flasher("flash", "--port", device, "--force-port", "--file", self.put(firmware_image()),
+                                              modules=self.modules, identity=FIRMWARE_RUNNING)
+                self.assertEqual(code, 1, said)
+                self.assertIn("the unit is running its firmware, not the bootloader", said)
+                self.assertEqual(self.port_log()[0], f"open {device}")
+                self.assertEqual(self.sent(), ASK_IDENTITY)
+
+    def test_ids_compare_whatever_their_letter_case(self) -> None:
+        """A system that lists the ROM loader's id in upper case must not get past the refusal."""
+        sys.path.insert(0, str(LV_FLASH.parent))
+        sys.dont_write_bytecode = True
+        try:
+            import lv_flash
+        finally:
+            sys.path.pop(0)
+        for force in (False, True):
+            with self.assertRaisesRegex(RuntimeError, "ROM loader"):
+                lv_flash.check_port("X", "2E3C:DF11", force)
+        with self.assertLogs("lv_flash", level="INFO") as seen:
+            lv_flash.check_port("X", "04B4:0008", False)
+        self.assertNotIn("warning", " ".join(seen.output))
 
     def test_nothing_is_written_to_running_firmware(self) -> None:
         code, said = self.run_flasher("flash", "--port", BOOT_PORT, "--file", self.put(firmware_image()),
@@ -389,6 +476,68 @@ class CompileIds(unittest.TestCase):
         self.assertIn("longer than 11 characters", self.refused(VERSION="V0.2-toolong", BUILD_ID="REF1234-fw"))
         self.assertIn("longer than 40 characters", self.refused(BUILD_ID="X" * 38 + "-fw"))
         self.assertIn("letters, digits and", self.refused(BUILD_ID="REF 1234-fw"))
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("git"), "no POSIX sh or no git on the path")
+class CompileInACopy(unittest.TestCase):
+    """compile.sh in a small git repository of its own, so that nothing in this one's build folder is touched."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.port = self.root / "LITEVNA64"
+        self.port.mkdir()
+        (self.root / "vna_modules").mkdir()
+        (self.port / "compile.sh").write_bytes((REPO / "LITEVNA64" / "compile.sh").read_bytes().replace(b"\r\n", b"\n"))
+        (self.port / ".gitignore").write_text("build/\n", encoding="ascii")
+        (self.root / "vna_modules" / "source.c").write_text("int one;\n", encoding="ascii")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("-c", "user.name=check", "-c", "user.email=check@example.invalid", "-c", "commit.gpgsign=false",
+                 "commit", "-q", "-m", "a commit to build from")
+        self.commit = self.git("rev-parse", "--short=7", "HEAD").strip().upper()
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.root, capture_output=True, text=True,
+                              timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def compile(self, build_id: str) -> tuple[int, str]:
+        """Code 2 is a refusal. Past the refusals the build stops at the compiler, which does not exist."""
+        env = {name: value for name, value in os.environ.items() if name != "VERSION"}
+        env.update(BUILD_ID=build_id, CROSS="no-such-compiler-")
+        done = subprocess.run(["sh", "compile.sh"], cwd=self.port, env=env, capture_output=True, text=True, timeout=60,
+                              check=False)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.returncode, done.stderr
+
+    def test_a_forced_id_cannot_name_another_commit_or_hide_changes(self) -> None:
+        other = ("1" if self.commit[0] != "1" else "2") + self.commit[1:]
+        for build_id in (f"{self.commit}-fw", f"{self.commit.lower()}-fw", "REF1234-fw"):
+            self.assertNotEqual(self.compile(build_id)[0], 2, build_id)
+        code, said = self.compile(f"{other}-fw")
+        self.assertEqual(code, 2, said)
+        self.assertIn(f"the one checked out is {self.commit}", said)
+        (self.root / "vna_modules" / "source.c").write_text("int two;\n", encoding="ascii")
+        code, said = self.compile(f"{self.commit}-fw")
+        self.assertEqual(code, 2, said)
+        self.assertIn("must say -dirty", said)
+        for build_id in (f"{self.commit}-dirty-fw", "REF1234-fw"):
+            self.assertNotEqual(self.compile(build_id)[0], 2, build_id)
+
+    def test_a_build_that_stops_leaves_no_files_of_an_earlier_one(self) -> None:
+        build = self.port / "build"
+        build.mkdir()
+        mine = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-fw{ending}" for ending in (".bin", ".bin.sha256", ".elf", ".map")]
+        others = [build / "LiteVNA64_DipStick-V0.2-m0-REF5678-fw.bin", build / "LiteVNA64_Eraser-V0.2-m0-REF1234-eraser.bin"]
+        for path in mine + others:
+            path.write_bytes(b"from an earlier build")
+        code, said = self.compile("REF1234-fw")
+        self.assertNotEqual(code, 2, said)
+        self.assertEqual([path.name for path in mine if path.exists()], [])
+        self.assertEqual([path.exists() for path in others], [True, True])
 
 
 if __name__ == "__main__":

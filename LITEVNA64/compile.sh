@@ -9,7 +9,10 @@
 #             LITEVNA64 or vna_modules hold a change or a new file that is not committed, or "nogit" when git
 #             cannot say; then the kind of image (-fw, -eraser, -info)
 # Both can be set in the environment; a BUILD_ID set there must still end in the kind of image being built,
-# since lv_flash.py tells the eraser by it. The same sources, VERSION and BUILD_ID give the same bytes.
+# since lv_flash.py tells the eraser by it, and if it begins with what looks like a git hash, that must be
+# the commit checked out, with -dirty when the sources hold changes. The same sources, VERSION and BUILD_ID
+# give the same bytes. A build begins by removing the files of the same name, so that none is left from
+# an earlier state of the sources when it stops at an error.
 # Works in any POSIX shell, Git Bash on Windows included; `make` runs the same script.
 set -e
 cd "$(dirname "$0")"
@@ -29,12 +32,31 @@ if [ -z "${BUILD_ID:-}" ]; then
     BUILD_ID=nogit
   fi
   BUILD_ID=$BUILD_ID-$KIND
+else
+  # Given by hand. Seven hex digits at its start read as a commit: then git, if it can say, must agree
+  FIRST=${BUILD_ID%%-*}
+  case "$FIRST" in
+    [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+      if HASH=$(git -C .. rev-parse --short=7 HEAD 2>/dev/null) && CHANGED=$(git -C .. status --porcelain -- LITEVNA64 vna_modules 2>/dev/null); then
+        HASH=$(printf %s "$HASH" | tr abcdef ABCDEF)
+        if [ "$(printf %s "$FIRST" | tr abcdef ABCDEF)" != "$HASH" ]; then
+          echo "compile.sh: BUILD_ID '$BUILD_ID' names a commit, but the one checked out is $HASH" >&2; exit 2
+        fi
+        if [ -n "$CHANGED" ]; then
+          case "$BUILD_ID" in
+            *-dirty-*) ;;
+            *) echo "compile.sh: BUILD_ID '$BUILD_ID' must say -dirty: the sources hold changes that are not committed" >&2; exit 2 ;;
+          esac
+        fi
+      fi ;;
+  esac
 fi
 case "$VERSION$BUILD_ID" in *[!A-Za-z0-9._+-]*) echo "compile.sh: VERSION and BUILD_ID take letters, digits and . _ + - only" >&2; exit 2 ;; esac
 if [ ${#VERSION} -gt 11 ]; then echo "compile.sh: VERSION '$VERSION' is longer than 11 characters" >&2; exit 2; fi
 if [ ${#BUILD_ID} -gt 40 ]; then echo "compile.sh: BUILD_ID '$BUILD_ID' is longer than 40 characters" >&2; exit 2; fi
 case "$BUILD_ID" in *-$KIND) ;; *) echo "compile.sh: BUILD_ID '$BUILD_ID' must end in -$KIND, the kind of image being built" >&2; exit 2 ;; esac
 OUT=build/$NAME-$VERSION-$BUILD_ID
+rm -f "$OUT.bin" "$OUT.bin.sha256" "$OUT.elf" "$OUT.map"
 CPU="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard"
 COMMON="$CPU -O2 -ffunction-sections -fdata-sections -fsingle-precision-constant -Wall -Wextra"
 # AetherVNA's files: as its own Makefile builds them
