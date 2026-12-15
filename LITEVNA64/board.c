@@ -69,6 +69,91 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
     return pts[0].flags;
 }
 
+#ifdef DT_GUIDE
+/* ---------- the Antenna Guide's own measuring ----------
+ * What follows was read from AetherVNA's source (aether/vna.c, usb.c). None of it has run on a
+ * unit from this code: each function says what the source shows and what only the unit can.
+ *
+ * lv_measure_s11_khz. measure_point(0, f) takes f in Hz as 64 bits, so 6 GHz needs nothing new
+ * below this line. From the source:
+ * - Range: tune() refuses below 50 kHz and above 6.3 GHz; measure_point then returns -1 with the
+ *   point set to zero. Nothing else makes it return -1.
+ * - Above 100 MHz the signal comes from a pair of MAX2871 (stimulus and local oscillator, 12 kHz
+ *   apart at the output), whose oscillator runs from 3 to 6 GHz and is divided down by 2, 4, 8, 16
+ *   or 32 for lower frequencies. So 3 to 6.3 GHz is the oscillator itself, undivided: the same
+ *   parts and the same path as below 3 GHz, with one stage less. The divider changes at 187.5,
+ *   375, 750 and 1500 MHz and at 3 GHz, and only then is the register that holds it written
+ *   again. The receiver's gain is x1.9 below 2.8 GHz, x3 from there and x8 from 5.3 GHz (two
+ *   pins); those two frequencies and the five divider edges are where a raw reading may step.
+ * - Time, with averaging automatic: 1 capture below 187.5 MHz, 2 to 3 GHz, 4 above; the guide
+ *   sets 1 (lv_set_averaging). A capture is about 12.3 ms by the source's constants, after 1 ms
+ *   of settling (6 ms below 100 MHz); a change between the two signal sources adds 20 ms.
+ * - It leaves the source it used running at the frequency asked for, and the ADC stopped, in
+ *   single-conversion mode on channel 0 (capture3 sets it to convert on end as it begins, and
+ *   back as it ends). It calls service() after every capture, so USB and the watchdog are
+ *   served. It restarts nothing.
+ * - A capture waits for each ADC conversion, and for the ADC to stop, in loops with no time
+ *   limit of their own (capture3). Nothing outside aether/ can give them one: a dead ADC would
+ *   hang here, and the watchdog, fed only by service(), would restart the chip. The guide
+ *   therefore never calls this with the jog down. (adc_single, which reads the jog, the battery
+ *   and the temperature sensor, does have a limit: 100,000 turns of its loop.)
+ * - The reference: |reference| in ADC counts, the mean over the captures.
+ * - Warnings come back with a reading, as in lv_measure_s11: the receiver clipped (a sample at
+ *   either end of the ADC's range), the reference below 20 counts, conversions lost in all four
+ *   tries at a capture. The guide counts the points that had each (LV_WARN_... in board.h).
+ * Only the unit can show: what level and noise it has above 3 GHz and whether the receiver clips
+ * there (AetherVNA's notes are from its own bench unit), the real time per point, and whether
+ * returning to the main loop between points disturbs a reading.
+ */
+_Static_assert(LV_WARN_CLIP == PF_CLIP && LV_WARN_LOWREF == PF_LOWREF && LV_WARN_LOST == PF_MISSED, "board.h names AetherVNA's own warning bits");
+int lv_measure_s11_khz(uint32_t khz, float *re, float *im, float *ref)
+{
+    *re = *im = *ref = 0;
+    if (!clock_on_tcxo()) return -1;
+    if (measure_point(0, (uint64_t)khz * 1000u) < 0) return -1;
+    float a = pts[0].s11.re, b = pts[0].s11.im;
+    if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;   /* as lv_measure_s11 */
+    *re = a; *im = b; *ref = pts[0].ref;
+    return pts[0].flags;
+}
+
+/* lv_rf_off: synth_all_off(), which AetherVNA itself calls when it idles. From the source: the
+ * MS5351M's three outputs are disabled over I2C (two short writes, bit-banged at about 400 kHz)
+ * and both MAX2871 get their output stage off and their shutdown bit (four 32-bit words,
+ * bit-banged, with no waiting on the parts). By the source's delays that is about half a
+ * millisecond; with the I2C clock line stuck low each of its seventy-odd clock pulses waits 1000
+ * short turns and goes on, some tens of milliseconds in all, so it has an end either way. It does not call
+ * service(). `band` is set to "none" and the divider it remembers to "none", so the next reading
+ * sets its source up from nothing and waits the 20 ms of a change of source: the sweep of the
+ * other screens finds the synthesizers as it expects them after the guide. The ADC is not
+ * touched. It cannot fail and returns nothing.
+ * Only the unit can show: how much signal is left on PORT 1 with both sources off, how long it
+ * takes, and whether the first reading after it differs from the second (the guide throws the
+ * first away). */
+void lv_rf_off(void) { synth_all_off(); }
+
+/* lv_usb_state: three of usb.c's own variables, read and not changed. `usb_host_seen` is set by
+ * the first SETUP packet or three start-of-frame marks and cleared only by a bus reset;
+ * usb_configured() is true from SET_CONFIGURATION until the next bus reset; usb_enumerating()
+ * is the 1.5 s in which usb.c waits for that. Only the unit can show: which of them a charger,
+ * a power bank and this PC's port set. */
+int lv_usb_state(void)
+{
+    return (usb_host_seen ? LV_USB_HOST : 0) | (usb_configured() ? LV_USB_CONFIGURED : 0) | (usb_enumerating() ? LV_USB_SETTING_UP : 0);
+}
+
+/* lv_temp_mv: temp_lagged_mv(), the processor's own sensor behind AetherVNA's 240 s lag. The
+ * main loop takes a new reading every 2 s; this takes one too if 2 s have passed. Such a
+ * reading sets a longer ADC sample time and switches the sensor on, converts channel 16
+ * sixty-four times, and puts the sample time back and the sensor off: what it leaves is the ADC
+ * in single-conversion mode on channel 0, as every reading of the jog leaves it. AetherVNA's
+ * own sweep has such readings between its points and sets the ADC up once, at its first point.
+ * The guide still does not call this between lv_sweep_begin() and a reading: a precaution, not
+ * something the source shows to be needed. Only the unit can show: what the figure is in
+ * degrees, and how far it moves. */
+int lv_temp_mv(void) { return (int)temp_lagged_mv(); }
+#endif
+
 /* ---------- screen ---------- */
 void lv_lcd_rotation(int alt)
 {

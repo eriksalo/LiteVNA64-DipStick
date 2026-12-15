@@ -66,6 +66,24 @@ int  lv_keys(void);                    /* jog directions held now (its push cann
 int  lv_touch_raw(int *a, int *b);     /* 1 if pressed, with the controller's two 12-bit readings */
 int  lv_vbat_mv(void);
 
+#ifdef DT_GUIDE
+/* For the Antenna Guide's own measuring (guide_port.c). board.c says of each what AetherVNA's
+ * source shows it to do and what only the unit can show.
+ * lv_measure_s11_khz: as lv_measure_s11, with the frequency in kHz so that 6 GHz fits 32 bits,
+ * and with the size of the reference signal in ADC counts in *ref (0 with no reading). What it
+ * returns above 0 is a reading with these warnings (AetherVNA's own bits: board.c holds them to that): */
+#define LV_WARN_CLIP   1               /* the receiver clipped in a capture of this reading */
+#define LV_WARN_LOWREF 2               /* the reference signal was below 20 ADC counts */
+#define LV_WARN_LOST   8               /* ADC conversions were lost, in every try at a capture */
+int  lv_measure_s11_khz(uint32_t khz, float *re, float *im, float *ref);
+void lv_rf_off(void);                  /* both signal sources off; the next reading switches the one it needs on again */
+#define LV_USB_HOST       1            /* a computer has been seen on the socket since switch-on, or since the bus was last reset */
+#define LV_USB_CONFIGURED 2            /* it has set the link up */
+#define LV_USB_SETTING_UP 4            /* it is doing so now (lv_usb_busy) */
+int  lv_usb_state(void);
+int  lv_temp_mv(void);                 /* the processor's temperature sensor, slowed as AetherVNA slows it, in mV. Not between lv_sweep_begin() and a reading */
+#endif
+
 int  lv_flash_erase(uint32_t addr, uint32_t len);                   /* both: 1 = done and read back right */
 int  lv_flash_write(uint32_t addr, const void *data, uint32_t len);
 void lv_bootloader(void);              /* restart in Zeenko's bootloader, ready for a firmware file */
