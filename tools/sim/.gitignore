@@ -15,6 +15,8 @@ lv_sim_guide
 lv_sim_guide_fast
 lv_sim_job
 lv_sim_job_fast
+gm_test
+gm_test_fast
 out_lv/
 dt_sim_v2
 dt_sim_fv2

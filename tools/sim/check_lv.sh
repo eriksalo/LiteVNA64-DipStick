@@ -15,7 +15,9 @@
 # script too, lv_sim_job.c, and made-up presses and faults against surveys that
 # are running; the table of the survey's frequencies in the firmware is held to
 # the arithmetic it was made by. The script that works out the firmware's stack
-# bound is given made-up images (check_stack_bound.sh). Linux or WSL with gcc.
+# bound is given made-up images (check_stack_bound.sh). The guide's maths
+# (vna_modules/dt_guide_math.c, the file the firmware compiles) has a harness
+# of its own, gm_test.c: no screen, only numbers. Linux or WSL with gcc.
 # From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
@@ -203,6 +205,39 @@ if bash check_stack_bound.sh > out_lv/log/stack_bound.log 2>&1; then
 else
   bad "LiteVNA 64: the firmware's stack bound on made-up images (all of it: tools/sim/out_lv/log/stack_bound.log)"
   grep -a "  FAIL \|^FAILED" out_lv/log/stack_bound.log | cut -c1-400 | head -n 30
+fi
+
+# The Antenna Guide's maths and its harness, gm_test.c: named cases, each a physical model read
+# through a model of the hardware and the real correction, and made-up inputs by the hundred
+# thousand. Here every warning stops the build, a double anywhere included, no multiply and add
+# may be fused into one operation, and a square root is the processor's own instruction
+# (-fno-math-errno): LITEVNA64/compile.sh compiles dt_guide_math.c the same way. It is built twice,
+# with the sanitizers and at -O2 without them, and both must work out the same figures to the last
+# bit (the digest each prints), as the unit must. The harness also holds
+# LITEVNA64/doc/guide-thresholds.md to the table of thresholds, row for row. It runs once more
+# with other made-up figures and other noise (--seed): a case of the default run that only held
+# by luck would show there. (With some seeds a case lands closer to a rounding step than the
+# harness lets any case be, and it says so: these two do not.)
+GM_FLAGS="-std=gnu11 -Wall -Wextra -Werror -Wdouble-promotion -Wfloat-conversion -fsingle-precision-constant -ffp-contract=off -fno-math-errno -I$MOD -I$LV"
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+# shellcheck disable=SC2086
+build "Antenna Guide, the maths" gm_test $GM_FLAGS gm_test.c $MOD/dt_guide_math.c
+SAN="-O2"
+# shellcheck disable=SC2086
+build "Antenna Guide, the maths, without the sanitizers" gm_test_fast $GM_FLAGS gm_test.c $MOD/dt_guide_math.c
+SAN=$SAN_ON
+run "Antenna Guide, the maths" gm_test
+run "Antenna Guide, the maths, without the sanitizers" gm_test_fast
+for GM_SEED in 2 16; do
+  LOG=gm_test_seed_$GM_SEED
+  run "Antenna Guide, the maths, other made-up figures (seed $GM_SEED)" gm_test_fast --seed $GM_SEED
+done
+LOG=
+digest() { grep -a -o 'Digest of every figure worked out: [0-9A-F]*' "out_lv/log/$1.log" 2> /dev/null | tail -n 1; }
+if [ -n "$(digest gm_test)" ] && [ "$(digest gm_test)" = "$(digest gm_test_fast)" ]; then
+  echo "ok   Antenna Guide, the maths: both builds work out the same figures ($(digest gm_test | sed 's/.*: //'))"
+else
+  bad "Antenna Guide, the maths: the two builds do not work out the same figures ('$(digest gm_test)' and '$(digest gm_test_fast)')"
 fi
 
 build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
