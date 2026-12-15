@@ -1,4 +1,4 @@
-# DipStick for the LiteVNA 64
+# DipStick for the LiteVNA 64: Erik's Guided Edition
 
 **Turn a Zeenko LiteVNA 64 into an easy handheld antenna analyzer.** Pick a
 band, read the SWR, and see whether to lengthen or shorten the antenna.
@@ -30,7 +30,9 @@ simulator. The measurements in them are made up.*
   64-0.3.1.
 - **Never connect PORT 1 to a radio, a router or anything powered.** It destroys
   the input, and the unit cannot warn you.
-- This is not an official DipStick release, and it is not affiliated with Zeenko.
+- **Unofficial.** "Erik's Guided Edition" is the name of this fork, by Erik Salo.
+  DipStick itself is by HamRadioDude (Dude Tested). This is not an official
+  DipStick release, and it is not affiliated with Zeenko.
 
 ## What's new in this fork
 
@@ -302,6 +304,11 @@ every change.
   added the Antenna Guide (`dt_guide*`), all in `vna_modules/`; added and changed
   simulator and build checks in `tools/` and `.github/`; added the LiteVNA 64
   user's guide.
+
+Newer V0.2 builds with the Antenna Guide show "Erik's Guided Edition" on the
+power-on and About screens, so nobody takes them for the original. V0.1 and the
+first V0.2 builds do not. The name adds no terms: if you pass on your own
+version, give it your own name and keep the credits below.
 
 AetherVNA's files in `LITEVNA64/aether/` are unchanged.
 
