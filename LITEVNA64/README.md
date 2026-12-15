@@ -21,8 +21,9 @@ first* and reported that it works. No measurements were compared against
 another instrument. Expect rough edges, and please report what you see, with
 the hardware version printed on the back of your unit. The source here now
 builds V0.2-m1. What V0.2 changes is listed under *What to test first*
-from item 6 on; as this source stands, all of that has run only in the PC
-simulator. Settings > About shows which build a unit runs (*Install*, step 4).
+from item 6 on. V0.2-m1 has been installed on the same unit and its Antenna
+Guide has calibrated and measured two antennas there; the rest of that list
+has run only in the PC simulator. Settings > About shows which build a unit runs (*Install*, step 4).
 
 **Going back to the stock firmware failed on the one unit tried.** That unit
 is labelled HW version 64-0.3.1. Stock v1.4.10 (`liteVNA64-260713.bin`) was
@@ -283,8 +284,8 @@ board in the PC simulator and ends in PASS or FAIL.
 ### The Antenna Guide
 
 **What is this antenna works from end to end in the PC simulator. On a unit
-it has calibrated and measured one antenna so far (build 25DBC9A), and named
-the wrong dip of it, which is corrected since. Every figure that decides a
+it has calibrated and measured two antennas so far. Build 25DBC9A picked the
+wrong dip of the first, which is corrected since (F067E00). Every figure that decides a
 verdict is a starting guess.** `doc/antenna-guide-plan.md` is the plan.
 
 The main menu's first row, Antenna Guide > What is this antenna, asks what
@@ -591,8 +592,9 @@ Then:
     moment the flasher says it is done until the screen says "Saved data
     erased", and photograph that screen.
 
-With the Antenna Guide (a `-guide` file), check these as well. None of it has
-run on a unit:
+With the Antenna Guide (a `-guide` file), check these as well. On a unit the
+guide has calibrated and measured two antennas; the rest has not been gone
+through:
 
 29. At switch-on with no calibration saved, the highlight is on the first
     row, Antenna Guide, not on Calibrate; Calibrate says "none yet" and the
