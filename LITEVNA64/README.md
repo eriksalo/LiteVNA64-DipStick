@@ -247,17 +247,23 @@ Needs only `arm-none-eabi-gcc`.
 sh LITEVNA64/compile.sh        # or: make -C LITEVNA64
 ```
 
-gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` (about 123 KB;
-74 KB of the 96 KB of RAM) and its SHA-256 beside it, in a file of the same
-name with `.sha256` added. If the compiler is not on the PATH, set `CROSS` to
+gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` and its SHA-256
+beside it, in a file of the same name with `.sha256` added. That build has
+the Antenna Guide in it (about 170 KB) and its id ends in `-guide`; `GUIDE=0 sh
+LITEVNA64/compile.sh` builds the firmware without the guide, with an id that
+ends in `-noguide` (about 123 KB; 74 KB of the 96 KB of RAM), and the two
+never share a file name. The guide is a skeleton so far: every screen with
+its wording, and nothing that measures (see the Antenna Guide below). If the
+compiler is not on the PATH, set `CROSS` to
 its prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-`.
 
 `V0.2-m0` is the version, which the About screen shows. `<id>` says which
 build exactly: the git short hash with its letters in upper case, `-dirty`
 when `LITEVNA64` or `vna_modules` hold a change or a new file that is not
-committed (`nogit` when git cannot say), then the kind of file: `-fw` for the
-firmware, `-eraser`, `-info`. For example
-`LiteVNA64_DipStick-V0.2-m0-1A2B3C4-fw.bin`. Both are inside the file, in the
+committed (`nogit` when git cannot say), then the kind of file: `-guide` or
+`-noguide` for the firmware, `-eraser`, `-info`. For example
+`LiteVNA64_DipStick-V0.2-m0-1A2B3C4-guide.bin`. (A file made before there was
+a guide ends in `-fw`; `lv_flash.py` still calls it firmware.) Both are inside the file, in the
 line the console's `version` prints, and `lv_flash.py check` reads them from
 there. The file holds no date or time: the same commit built again gives the
 same bytes. `VERSION` (11 characters at most) and `BUILD_ID` can be set in the
@@ -273,6 +279,35 @@ says about a file and what it refuses, and the build ids `compile.sh` refuses.
 `tools/sim/check_lv.sh` (Linux or WSL) runs the port's own code on a stand-in
 board in the PC simulator and ends in PASS or FAIL.
 
+### The Antenna Guide
+
+`doc/antenna-guide-plan.md` is the plan. What is built is its first step: the
+main menu's first row, Antenna Guide, and every screen of its two flows, What
+is this antenna and Tune an antenna, so that their wording and order can be
+read and corrected before anything measures. In the firmware every step that
+would measure, the guide's calibration included, leads to a screen that says
+"Not in this build yet", with BACK; no screen with a measured figure can be
+reached. Those screens are drawn only in the simulator, from made-up
+measurements put in through one test entry that the firmware is never built
+with (`DT_GUIDE_TEST`).
+
+`tools/sim/check_lv.sh` (it needs `python3` as well as `gcc`) goes every row,
+every key and BACK of every guide screen by the jog alone and by touch alone,
+against a table written from the plan, checks every text of every screen and
+saves the screens; `python tools/sim/lv_sheets.py` (needs Pillow) then lays
+them out as contact sheets in `tools/sim/out_lv/sheets/`, eight screens to a
+page, each screen under the plan's name for it and a line on how it is
+reached. `doc/guide-headlines.md` says in a sentence what each headline,
+heading and stop code means; the check holds it to the firmware's own table.
+
+The guide's code and tables are linked after everything else
+(`.guide_text`, `.guide_rodata` in `link.ld`), and the build stops if the code
+from before the guide no longer ends below `0x08020000`. Its short texts
+(headings, rows and their notes) are string constants and lie among the other
+strings. With the guide in it the compiler makes other choices about what to
+fold into what in the existing code too (it is one source file to the
+compiler): the two builds do not share their code byte for byte.
+
 ## How it is put together
 
 | File | What it is |
@@ -283,6 +318,8 @@ board in the PC simulator and ends in PASS or FAIL.
 | `lv_input.c` | The jog and the touch panel: click, hold and tap, from the levels the board reports, and the wait for the jog to be let go before a hold is acted on. Part of `dipstick.c`, which includes it; kept apart so the PC simulator runs the same code |
 | `console.c` | The USB console |
 | `lv_flash.py` | Says what a firmware file is, and sends it through Zeenko's bootloader |
+| `../vna_modules/dt_guide.c`, `dt_guide_scr.c`, `dt_guide.h` | The Antenna Guide (only with `GUIDE=1`): the table of its steps with their texts and the flow through them, part of `dt_ui.c`; the drawing of a step, part of `dt_screens.c`; and what the two share |
+| `doc/antenna-guide-plan.md`, `doc/guide-headlines.md` | The guide's plan, and what each of its headlines and stop codes means |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
 
 AetherVNA's own calibration, screens, SD card and console are left out; the
@@ -488,6 +525,48 @@ Then:
     seconds, without asking the jog. Keep your hands off the jog from the
     moment the flasher says it is done until the screen says "Saved data
     erased", and photograph that screen.
+
+With the Antenna Guide (a `-guide` file), check these as well. None of it has
+run on a unit:
+
+29. At switch-on with no calibration saved, the highlight is on the first
+    row, Antenna Guide, not on Calibrate; Calibrate says "none yet" and the
+    status bar has no NO CAL cell on the main menu. The note under the list
+    says "New here: open Antenna Guide". All ten rows and the two lines of
+    the note are above the keys, and the note changes with the highlight.
+30. The other nine rows open what they opened before, by the jog and by a
+    tap. They are each one row lower: a tap lands on the row under the
+    finger.
+31. Antenna Guide opens by a hold to the right and by one tap. Inside it,
+    a click moves the highlight, a hold to the right chooses, a hold to the
+    left goes back; a tap highlights a row and a second tap chooses it.
+    Nothing happens while the jog is still held: only after LET GO and
+    letting go. A tap on a guide screen that has only just come up (for
+    about 0.7 s after it is drawn) does nothing, so that two quick taps on
+    one row do not also answer the next question: tap a row twice quickly,
+    on several screens, and see that the guide goes one screen on, not two,
+    and that an unhurried tap never feels ignored. The 0.7 s is a figure
+    from the simulator, where a redraw takes 0.31 s.
+32. What is this antenna > I have the three parts > any connector > any
+    shape > MEASURE says "Not in this build yet", and BACK returns to the
+    calibration screen. Nothing was measured and nothing saved: after a
+    switch-off and on, Saved Results and Calibrate read as before.
+33. While a guide screen is up the unit still sweeps in the background as it
+    does on the main menu (the guide does not switch the signal off yet).
+    Leave a guide screen up for a minute: it stays as it is, and a press is
+    still taken at once.
+34. The [?] in the status bar of a guide screen, and the row How to use,
+    open the guide's help page; BACK returns to the screen it was opened
+    from.
+35. BACK leads to the screen before, whichever way it was reached: Tune an
+    antenna > Start > Sealed stick > What is this antenna, then BACK twice,
+    is What kind is it? again, and a kind chosen there goes on to the
+    connector and then to Tune it for what?. From Set it up for real, BACK
+    is the last question asked (the coil question, or the length with its
+    figure as it was left).
+36. On a unit with no band chosen yet, Antenna Check opens the band groups,
+    and BACK from there returns to the Antenna Check row, not to the guide's
+    row above it.
 
 Do not try switching on with the jog held to one side: on this board that
 starts the ROM loader, not DipStick (blank screen; switch off, unplug USB
