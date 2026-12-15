@@ -1951,14 +1951,25 @@ static void t_start_faults(void)
   section("18. Start-up with something wrong", SAVED_KEPT);
   antenna(14.2e6, 20, 60);
   sim.init_result = LV_NO_CLOCK;
+  long caps0 = sim.captures, calls0 = sim.flash_calls;
   off_on();
   expect("no reference clock: it says so and stops", port_said("No reference clock") && port_said("DipStick cannot measure without it.") && !U.active);
-  expect("the same screen tells how to go back to the stock firmware", port_said("To go back to the stock firmware: switch on"));
+  // (Until V0.2 it told how to go back to the stock firmware, which did not start on the one unit tried)
+  expect("the same screen says that switching off and on is safe, and what to do if it comes back",
+         port_said("DipStick has stopped. It is safe to switch") && port_said("off and on again.") &&
+         port_said("If this comes back every time, send the") && port_said("firmware file again: the README says how.") && sim.n_lvt == 6);
+  expect("it says nothing of the stock firmware or of holding the jog, and all of it is on the panel",
+         !port_said("stock") && !port_said("jog") && !port_said("pressed") && sim.lcd_bad == 0);
+  expect("the signal source was never switched on, nothing was read from PORT 1 and nothing in flash was touched",
+         sim.captures == caps0 && sim.flash_calls == calls0 && sim.bootloader == 0 && sim.powered);
   shot("stop_no_clock");
-  uint64_t blit = sim.last_blit_us;
+  uint64_t blit = sim.last_blit_us, pic = golden_hash(sim.fb, sizeof sim.fb);
   long caps = sim.captures;
-  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD); touch_at(2000, 160, 240, T_TAP); run();
-  expect("stopped: nothing measures, nothing is drawn, jog and touch do nothing", sim.captures == caps && sim.last_blit_us == blit && !U.active);
+  jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD); touch_at(2000, 160, 240, T_TAP);
+  jog_at(3000, LV_KEY_LEFT, T_HOLD); jog_at(5000, LV_KEY_RIGHT, 4000); run();
+  expect("stopped: nothing measures, nothing is drawn, jog and touch do nothing, and nothing restarts",
+         sim.captures == caps && sim.last_blit_us == blit && !U.active && golden_hash(sim.fb, sizeof sim.fb) == pic &&
+         sim.flash_calls == calls0 && sim.bootloader == 0 && sim.powered);
 
   sim.init_result = LV_NO_SYNTH;
   power_on();

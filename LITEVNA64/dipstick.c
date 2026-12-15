@@ -606,13 +606,18 @@ static void key_cue(void) {
 //------------------------------------------------------------------------------
 static uint8_t state;                       // 0 not started, 1 running, 2 stopped on a fault
 
+// A fault found as the unit starts: say what, and do nothing more. It restarts nothing. So far it
+// is reached only from start(), before anything is read from or written to flash and with the
+// signal source still off, as AetherVNA's start-up leaves it. A caller that cannot say the same
+// must switch the signal off first, and say on the screen what was left half done.
 static void stop(const char *a, const char *b) {
   lv_fill(0, 0, LV_W, LV_H, C_BG);
   centred(190, a, C_BAD, 2);
   centred(226, b, C_TEXT, 1);
-  centred(270, "To go back to the stock firmware: switch on", C_MUTED, 1);
-  centred(286, "with the jog pressed in, then send the stock", C_MUTED, 1);
-  centred(302, "file with the usual update program.", C_MUTED, 1);
+  centred(270, "DipStick has stopped. It is safe to switch", C_MUTED, 1);
+  centred(286, "off and on again.", C_MUTED, 1);
+  centred(318, "If this comes back every time, send the", C_MUTED, 1);
+  centred(334, "firmware file again: the README says how.", C_MUTED, 1);
   state = 2;                                // the USB console goes on working
 }
 
@@ -679,7 +684,7 @@ static void start(void) {
   int erased = lv_flash_erase(LV_FLASH_BASE, LV_FLASH_END - LV_FLASH_BASE);
   lv_fill(0, 0, LV_W, LV_H, C_BG);
   centred(190, erased ? "Saved data erased" : "ERASE FAILED", erased ? C_ACCENT : C_BAD, 2);
-  centred(226, erased ? "Now send the stock firmware file." : "Nothing more was done.", C_TEXT, 1);
+  centred(226, erased ? "Now send a firmware file." : "Nothing more was done.", C_TEXT, 1);
   centred(270, "Switch off, then on with the jog pressed in,", C_MUTED, 1);
   centred(286, "and send the file with lv_flash.py.", C_MUTED, 1);
   state = 2;

@@ -169,8 +169,12 @@ is outside that area and DipStick never writes there.
   firmware can always be replaced). Switch off and on.
 - **It keeps restarting:** after two watchdog restarts in a row the same code
   goes to the bootloader by itself. Send a firmware file.
-- **A message instead of the menu** ("No reference clock"): the USB console
-  still answers; `bootloader` gets you back.
+- **A message instead of the menu** ("No reference clock"): DipStick found
+  that out as it started and stopped there, before measuring or saving
+  anything and with its signal source off. It does not restart by itself.
+  Switching off and on is safe. If the message comes back every time, send
+  the firmware file again as under *Install*; if it still does, please open
+  an issue. The USB console still answers while the message shows.
 - **"No reading" where a result should be:** readings failed, four points in
   a row or more than one point in ten of a sweep, and DipStick shows no
   result rather than one made of the rest. A calibration step that gets no

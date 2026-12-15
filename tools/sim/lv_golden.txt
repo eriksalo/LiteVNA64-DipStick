@@ -57,7 +57,7 @@ firmware_update_page f20e78aa1f582a3a
 touch_calibration faa4a2c2e22fd225
 about 2d75298de37ca53e
 about_approved 638d536a52aa0056
-stop_no_clock ae362214777362f3
+stop_no_clock 7cd4ed0459b81df3
 power_on_no_signal_source 76ae575815c01f01
 cal_done_band_only a38cd3bbb766302e
 cal_not_saved cf597a65cdd8b837
