@@ -6,11 +6,13 @@
  * every row, its key and BACK lead. Every change of step goes through
  * gd_set_step().
  *
- * This is the skeleton (plan, section 7, M0): no measuring code. Whatever
- * would measure goes through gd_measure(), which leads to "Not in this build
- * yet". Steps that show a measured figure are entered only with a measurement
- * in G.d, and only the simulator's test entry (DT_GUIDE_TEST, at the end of
- * this file, never built into the firmware) puts one there.
+ * Nothing here measures. Whatever would measure goes through gd_measure(),
+ * which hands a job to the port (LITEVNA64/guide_port.c) when the port says
+ * that it measures, and otherwise leads to "Not in this build yet". The
+ * firmware is built with the port's jobs switched off (GUIDE_MEASURES there).
+ * Steps that show a measured figure are entered only with a measurement in
+ * G.d: a job puts one there, and so does the simulator's test entry
+ * (DT_GUIDE_TEST, at the end of this file, never built into the firmware).
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
@@ -18,6 +20,21 @@
 #include "dt_guide.h"
 
 static void dt_help_open(void);
+
+// What the port supplies (LITEVNA64/guide_port.c): the measurement job, and what guards it.
+// A job is begun on a graph step; it fills G.d as it goes and ends by itself in gd_job_ended()
+// or with G.d.phase at GD_PH_READY. Only the survey is built so far.
+enum { GD_JOB_SURVEY, GD_JOB_PIN, GD_JOB_CAL, GD_JOB_FIND, GD_JOB_LIVE, GD_JOB_AGAIN, GD_JOBS };
+enum { GD_IN_POLL = 1, GD_IN_CHOOSE, GD_IN_BACK, GD_IN_MOVE, GD_IN_KEY, GD_IN_TOUCH, GD_IN_OPEN, GD_IN_ERASE };   // where the breadcrumb was set
+static int  gp_measures(void);          // 0: this build measures nothing
+static int  gp_usb_refuses(void);       // rule 8
+static int  gp_batt_low(void);          // rule 9
+static void gp_start(uint8_t kind);
+static int  gp_stop(void);              // a job that is running ends: signal off, averaging automatic. 1: one was
+static int  gp_own(int on);             // the guide takes the radio, or gives it back. 1: a job was running
+static int  gp_touch_ignored(void);     // the panel read touched for 2 s as the job began: a tap stops nothing
+static void gp_crumb(uint8_t where);    // the breadcrumb: set on the way into a handler, cleared (0) on the way out
+static uint8_t gp_crumb_found(void);    // the step + 1 the last run stopped in, 0: none
 
 //------------------------------------------------------------------------------
 // Fixed lines that more than one step shows
@@ -240,7 +257,8 @@ static const char gd_b_i3[] GD_RO =
   "?I" GD_SAFE_1 "\n?I" GD_SAFE_2 "\n"
   "?s*Stopped. Nothing was saved.";
 static const char gd_b_i5[] GD_RO =
-  "Each dip is a frequency the antenna is tuned for. Click = next dip. Hold right = look closer.";
+  "?WEach dip is a frequency the antenna is tuned for. Click = next dip. Hold right = look closer.\n"
+  "?wThis is the raw reading, 100 MHz to 6 GHz: nothing corrects it yet. It shows that the tester measures, not what the antenna does.";
 static const char gd_b_i5z[] GD_RO =
   "*$f\n^$R\n?d^2:1 WIDTH $l\n?x^echo of $E";
 static const char gd_b_i7[] GD_RO =
@@ -388,7 +406,7 @@ static const char gd_b_t9[] GD_RO =
   "STARTED AT\t$0, SWR $1\n?FCUTS\t$n, $m in all\n?fCUTS\tnone\n"
   "?lTOUCH TEST\tQUIET\n?tTOUCH TEST\tNOT QUIET\n?L?TTOUCH TEST\tnot done\n" GD_OHM75;
 static const char gd_b_x_stopped[] GD_RO =
-  "The guide stopped this measurement itself: it took too long, or a check of its own work failed.\n" GD_NOT_SAVED "\n"
+  "The guide stopped this measurement itself: it took too long, it got no reading, or a check of its own work failed.\n" GD_NOT_SAVED "\n"
   "?oNothing else was changed. " GD_STOP_NEXT "\n"
   "?ONothing was saved and nothing was changed. " GD_STOP_NEXT;
 static const char gd_b_x_halt[] GD_RO =
@@ -654,6 +672,7 @@ static struct {
   uint8_t resumed, recheck;                                    // a stored run is carried on; the connector is looked at once more
   uint8_t adapter, shape, kind, coil, cable, length, touch;    // the answers, and what the touch test last read (1 QUIET, 2 NOT QUIET)
   uint8_t cal, cal_part, cal_run;                              // a guide calibration exists; the part being measured; one is being made
+  uint8_t raw;                                                 // G.d is a job's raw reading: only the graph and STOPPED show it
   uint8_t from[GD_STEPS], sel_of[GD_STEPS];                    // the step each was reached from, and the row that was highlighted there
   uint8_t way_of[GD_STEPS];                                    // ... and which flow that was in (GD_WAY_...), for BACK to put back
   struct { uint8_t have, kind, coil, n_cuts; uint32_t target_khz; } run;   // the stored tuning run: nothing stores or loads one yet
@@ -673,7 +692,7 @@ static struct {
 } G;
 
 // Conditions that need something done, for the banner line (plan D8), in its order. Nothing
-// looks at USB, the battery or the calibration's age yet: none of them holds.
+// looks at the calibration's age yet.
 static const char *const gd_banners[] GD_RO = {
   NULL,
   "USB: switch off, unplug it, switch on",
@@ -682,8 +701,10 @@ static const char *const gd_banners[] GD_RO = {
 };
 static GD_FN const char *gd_banner(void) {
 #ifdef DT_GUIDE_TEST
-  if (G.test.banner < sizeof gd_banners / sizeof gd_banners[0]) return gd_banners[G.test.banner];
+  if (G.test.banner && G.test.banner < sizeof gd_banners / sizeof gd_banners[0]) return gd_banners[G.test.banner];
 #endif
+  if (gp_usb_refuses()) return gd_banners[1];
+  if (gp_batt_low()) return gd_banners[2];
   return NULL;
 }
 // Rule 8: a computer was seen on USB and has not set the link up
@@ -691,14 +712,14 @@ static GD_FN int gd_usb_refuses(void) {
 #ifdef DT_GUIDE_TEST
   if (G.test.usb) return 1;
 #endif
-  return 0;
+  return gp_usb_refuses();
 }
 // Rule 9: too low to calibrate
 static GD_FN int gd_batt_low(void) {
 #ifdef DT_GUIDE_TEST
   if (G.test.batt) return 1;
 #endif
-  return 0;
+  return gp_batt_low();
 }
 
 static GD_FN int gd_foreign(void) {
@@ -724,6 +745,8 @@ static GD_FN uint32_t gd_conds(void) {
   if (G.run.have) c |= GD_COND('r');
   if (dt_itu == DT_ITU_R3) c |= GD_COND('u');
   if (G.from_verdict) c |= GD_COND('v');
+  if (G.raw && d->have) c |= GD_COND('w');
+  if (gp_crumb_found()) c |= GD_COND('k');
   if (DT_CFG_FLAGS & DT_FLAG_Z75) c |= GD_COND('z');
   if (d->have) {
     const gd_dip_t *dip = &d->dip[d->dip_sel < GD_DIPS_MAX ? d->dip_sel : 0];
@@ -735,7 +758,7 @@ static GD_FN uint32_t gd_conds(void) {
     if (d->conf != GD_CONF_NONE) c |= GD_COND('q');
   }
 #ifdef DT_GUIDE_TEST
-  c |= G.test.cond;                               // h, k and y: what only code not written yet can find
+  c |= G.test.cond;                               // h and y: what only code not written yet can find (and k, for the sheets)
 #endif
   return c;
 }
@@ -764,8 +787,9 @@ static GD_FN int gd_busy(void) {
 }
 
 // The one place a step changes (plan D8). A measurement that is running ends here, RF goes off and
-// averaging back to automatic: there is no measuring code yet, so there is nothing to end.
+// averaging back to automatic (gp_stop).
 static GD_FN void gd_set_step(uint8_t step, uint8_t how) {
+  gp_stop();
   uint32_t c = gd_conds();
   for (int n = 0; n < 4 && step < GD_STEPS; n++) {            // a step that is passed over, and the one after it
     const gd_step_t *st = &gd_steps[step];
@@ -774,6 +798,8 @@ static GD_FN void gd_set_step(uint8_t step, uint8_t how) {
   }
   if (step >= GD_STEPS) step = GD_G0;
   if ((gd_steps[step].flags & GD_F_DATA) && !G.d.have) step = GD_X_NIY;   // nothing measured: no screen with a figure
+  if ((gd_steps[step].flags & GD_F_DATA) && G.raw && step != GD_I5 && step != GD_X_STOPPED) step = GD_X_NIY;   // nor one that would read a raw trace
+  if (G.raw && G.step == GD_X_STOPPED && step != GD_X_STOPPED) { G.d.have = 0; G.raw = 0; }   // what a stopped job left is gone with its screen
   if (how == GD_FWD && step != G.step) {
     G.from[step] = G.step >= GD_I1A && G.step <= GD_I1X ? GD_I1 : G.step;   // BACK passes over a card about an adapter
     G.sel_of[G.step] = G.sel;
@@ -823,6 +849,7 @@ static GD_FN uint8_t gd_attach(void) {
 // The calibration if there is none yet, then on with what was begun
 static GD_FN uint8_t gd_gate(void) {
   if (G.cal) return gd_attach();
+  if (gp_measures()) return gd_attach();                       // until there is a calibration to make (M2): on to the raw survey
   G.cal_part = 0; G.cal_run = 1;
   return GD_C_PART;
 }
@@ -867,8 +894,22 @@ static GD_FN void gd_goto(uint8_t to, uint8_t how) {
   gd_set_step(to, how);
 }
 
-// Everything that would measure comes through here. Nothing measures yet: the step after a
-// measurement is reached only in the simulator, with a made-up measurement in G.d.
+// A job of the port ended by itself, not by a press or a tap: to the screen that says why. BACK
+// from there leads to where the measurement was started. Nothing of the job is kept.
+static GD_FN void gd_job_ended(uint8_t to, uint8_t code) {
+  uint8_t origin = G.step == GD_I5 ? GD_I3 : GD_T4;
+  G.d.phase = GD_PH_READY;
+  G.d.trace_n = 0;
+  G.d.stop_code = code;
+  if (to != GD_X_STOPPED) { G.d.have = 0; G.raw = 0; }
+  gd_set_step(to, GD_FWD);
+  G.from[to] = origin;
+}
+
+// Everything that would measure comes through here. One measurement is built: the survey that
+// follows "Screw it on PORT 1", on the raw signal, as a job of the port, and only where the port
+// measures. Every other one still leads to "Not in this build yet", or in the simulator to the
+// step after it with a made-up measurement in G.d.
 static GD_FN void gd_measure(uint8_t next, uint8_t flags) {
   if (gd_usb_refuses()) { gd_set_step(GD_X_USB, GD_FWD); return; }
   if ((flags & GD_R_CAL) && gd_batt_low()) { gd_set_step(GD_X_BATT, GD_FWD); return; }
@@ -880,6 +921,15 @@ static GD_FN void gd_measure(uint8_t next, uint8_t flags) {
     return;
   }
 #endif
+  if (gp_measures() && G.step == GD_I3) {
+    memset(&G.d, 0, sizeof G.d);
+    G.d.have = 1; G.d.phase = GD_PH_HANDS_OFF;
+    G.raw = 1;
+    gd_set_step(GD_I5, GD_FWD);
+    if (G.step == GD_I5) gp_start(GD_JOB_SURVEY);
+    else { G.d.have = 0; G.raw = 0; }
+    return;
+  }
   gd_set_step(GD_X_NIY, GD_FWD);
 }
 
@@ -939,6 +989,7 @@ static GD_API void gd_choose(void) {
   const gd_step_t *st = &gd_steps[G.step];
   uint8_t next = st->key_next, flags = st->key_flags;
   if (gd_busy()) { gd_cancel(); return; }
+  if (G.raw && G.step == GD_I5) { gd_set_step(GD_X_NIY, GD_FWD); return; }   // nothing looks closer at a raw trace yet
   if (st->kind == GD_PAD) { gd_pad_press(G.pad_key); return; }
   if (G.step == GD_T3A && G.amount_step == 10) { G.amount_step = 1; U.dirty = true; return; }   // the tens are set: now the ones
   if (G.v.n_rows) {
@@ -997,7 +1048,7 @@ static GD_API void gd_key(int k) {
 // as on every screen. While it measures, a tap anywhere stops it and nothing else (plan D8).
 static GD_API int gd_touch(int x, int y) {
   const gd_step_t *st = &gd_steps[G.step];
-  if (gd_busy()) { gd_cancel(); return 1; }
+  if (gd_busy()) { if (!gp_touch_ignored()) gd_cancel(); return 1; }
   if (G.fresh || chVTGetSystemTimeX() - G.drawn < MS2ST(GD_QUIET_MS)) return 1;   // the screen is new: nobody has read it yet
   if (y >= DT_KEYS_Y) return 0;
   if (st->flags & GD_F_LIVE) return 1;                         // only the DONE key ends the live view
@@ -1013,9 +1064,12 @@ static GD_API int gd_touch(int x, int y) {
 }
 
 static GD_API void gd_open(void) {
+  gp_crumb(GD_IN_OPEN);
   dt_go(V_GUIDE, 0);
+  gp_own(1);
   gd_goto(GD_TO_HOME, GD_BACK);
   G.fresh = 1;                                                 // a new screen, also when the guide was left on this step
+  gp_crumb(0);
 }
 
 // The guide's screen has just been drawn (dt_render). From here the time runs after which a tap on
@@ -1028,9 +1082,19 @@ static GD_API void gd_drawn(void) {
 
 // Leaving the guide for another screen (not for its help page): as gd_set_step(), a measurement ends
 static GD_API void gd_leave(void) {
+  if (gp_own(0) || G.raw) { G.d.have = 0; G.raw = 0; }         // a job cut short leaves nothing, and a raw trace is for its own screen
   G.d.phase = GD_PH_READY;
   G.stopped = 0;
 }
+
+// What dt_ui.c calls for a press, a click, a key and a tap in the guide: the handlers above, each
+// between the breadcrumb being set and cleared (plan, section 3, rule 5). gd_open() sets and
+// clears it itself, and so do the port's gd_poll() and what it does for the console's erase.
+static GD_API void gd_on_choose(void)   { gp_crumb(GD_IN_CHOOSE); gd_choose(); gp_crumb(0); }
+static GD_API void gd_on_back(void)     { gp_crumb(GD_IN_BACK); gd_back(); gp_crumb(0); }
+static GD_API void gd_on_move(int dir)  { gp_crumb(GD_IN_MOVE); gd_move(dir); gp_crumb(0); }
+static GD_API void gd_on_key(int k)     { gp_crumb(GD_IN_KEY); gd_key(k); gp_crumb(0); }
+static GD_API int  gd_on_touch(int x, int y) { gp_crumb(GD_IN_TOUCH); int r = gd_touch(x, y); gp_crumb(0); return r; }
 
 static GD_FN const char *gd_region_name(void) {
   return dt_itu == DT_ITU_R1 ? "Europe, Africa" : dt_itu == DT_ITU_R3 ? "Asia, Pacific" : "Americas";
@@ -1061,7 +1125,7 @@ static GD_API void gd_model(void) {
 #else
   v->build = DT_LITEVNA_VERSION;
 #endif
-  v->crumb = 0;
+  v->crumb = gp_crumb_found();
   v->target_khz = G.target_khz;
   v->stored_khz = G.run.target_khz; v->stored_cuts = G.run.n_cuts;
   v->amount = G.step == GD_T6M ? G.amount : G.len_mm; v->amount_step = G.amount_step; v->amount_mm10 = G.step == GD_T6M;
@@ -1073,7 +1137,7 @@ static GD_API void gd_model(void) {
   M.screen = DT_SCR_GUIDE;
   M.help = G.step != GD_X_HALT;
 #ifdef DT_GUIDE_TEST
-  v->crumb = G.test.crumb;
+  if (G.test.crumb) v->crumb = G.test.crumb;
 #endif
   if (G.step == GD_X_HALT) { M.keys[0] = NULL; return; }
   if (v->busy)                      dt_set_keys("STOP", NULL, NULL, NULL);
@@ -1108,6 +1172,7 @@ static void gd_test_enter(uint8_t step, const gd_data_t *d, const gd_test_t *t) 
   G.cal = G.test.cal;
   G.run.have = G.test.run_khz != 0; G.run.kind = G.test.run_kind; G.run.coil = 0; G.run.n_cuts = G.test.run_cuts; G.run.target_khz = G.test.run_khz;
   if (d) { G.d = *d; G.d.have = 1; } else memset(&G.d, 0, sizeof G.d);
+  G.raw = 0;
   if (step >= GD_STEPS) return;
   if (U.view != V_GUIDE) dt_go(V_GUIDE, 0);
   gd_set_step(step, GD_FWD);

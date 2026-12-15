@@ -633,6 +633,23 @@ static void key_cue(void) {
 //------------------------------------------------------------------------------
 static uint8_t state;                       // 0 not started, 1 running, 2 stopped on a fault
 
+#ifdef DT_GUIDE
+// The Antenna Guide's measurement job, its part of flash and what guards them
+#include "guide_port.c"
+#ifdef __arm__
+// The guard word that compile.sh's -fstack-protector-explicit puts at the end of the stack frame
+// of every guide function marked GD_GUARD, and where such a function goes when it finds the word
+// changed as it returns: to GUIDE STOPPED, which restarts nothing (plan, section 3, rule 6).
+// Both come from here, and compile.sh stops unless the map says so: the C library's own would
+// call abort(). It also stops unless this function, in the image, is the call of gp_halt() with
+// that code and nothing else (stack_bound.awk). What it calls is run in the PC simulator; this
+// function itself has never run.
+uintptr_t __stack_chk_guard = 0x5AC396E1u;
+_Static_assert(GD_STOP_CANARY == 4, "compile.sh looks for this number in __stack_chk_fail (HALT_CODE there)");
+__attribute__((noreturn, used)) void __stack_chk_fail(void) { gp_guard_failed(); }
+#endif
+#endif
+
 // A fault found as the unit starts: say what, and do nothing more. It restarts nothing. So far it
 // is reached only from start(), before anything is read from or written to flash and with the
 // signal source still off, as AetherVNA's start-up leaves it. A caller that cannot say the same
@@ -719,6 +736,9 @@ static void start(void) {
   return;
 #endif
   config_load();
+#ifdef DT_GUIDE
+  gp_boot();
+#endif
   dt_apply_rotation();                      // the power-on screen too is drawn the way up that was saved
   centred(220, "DipStick", C_ACCENT, 3);
   centred(260, "LiteVNA 64", C_MUTED, 1);
@@ -738,7 +758,11 @@ static void start(void) {
   state = 1;
 }
 
+#ifdef DT_GUIDE
+static void poll_turn(void) {               // (dipstick_poll, below, is this and the USB rule's wait)
+#else
 void dipstick_poll(void) {
+#endif
   static uint32_t first;
   static bool waiting;
   if (state == 2) return;
@@ -752,9 +776,19 @@ void dipstick_poll(void) {
     start();
     return;
   }
+#ifdef DT_GUIDE
+  if (gp.owns && !(U.active && (U.view == V_GUIDE || U.view == V_HELP))) gp_own(0);   // left by a way that did not say so
+  if (lv_usb_busy() && !(gp_owns() && gp_running())) return;   // (a job waits for the computer itself, and ends if it must)
+  bool had_failed = lv_sweep_failed();
+  int swept_how = SWEEP_CUT;
+  // While the guide owns the radio there is no sweep in the background: its job runs, a pass a turn
+  if (gp_owns()) { gd_poll(); if (lv_usb_busy()) return; }
+  else swept_how = sweep(true);
+#else
   if (lv_usb_busy()) return;
   bool had_failed = lv_sweep_failed();
   int swept_how = sweep(true);
+#endif
   input_poll();
   dt_ui_input();
   operation_requested = OP_NONE;
@@ -763,6 +797,13 @@ void dipstick_poll(void) {
   redraw_request |= REDRAW_BATTERY;
   if (dt_ui_draw(redraw_request)) redraw_request = 0;
 }
+#ifdef DT_GUIDE
+void dipstick_poll(void) {
+  gp_usb_tick();                            // once a turn, here and nowhere else: as the main loop itself looks at the link
+  poll_turn();
+  gp_usb_hold();
+}
+#endif
 
 // The console's `capture`: draw the screen again with a copy sent over USB
 void dipstick_screenshot(void) {
@@ -781,6 +822,9 @@ void dipstick_screenshot(void) {
 _Static_assert(LV_FLASH_BASE + STORE_SIZE <= LV_GUIDE_BASE, "the guide's area lies above DipStick's own saved data");
 int dipstick_erase_all(void) {
   if (!key_is_up()) return -1;              // a fault now would restart the chip with the jog held
+#ifdef DT_GUIDE
+  gp_erasing();                             // a job of the guide ends first, and what it read from flash is forgotten
+#endif
   int own = lv_flash_erase(LV_FLASH_BASE, STORE_SIZE);
   int guide = lv_flash_erase(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE);
   if (own && guide) lv_saves_off = true;

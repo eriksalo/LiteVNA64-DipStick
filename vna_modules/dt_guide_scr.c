@@ -35,7 +35,7 @@ int gd_test_cut;                       // the simulator's: texts that were cut b
 #endif
 // Nothing is written past `end`, which holds the NUL; what does not fit is left off
 static GD_FN char *gd_cat(char *p, const char *end, const char *s) { while (*s && p < end) *p++ = *s++; GD_CUT(*s); *p = 0; return p; }
-static GD_FN char *gd_uint(char *p, const char *end, uint32_t v) {
+static GD_FN GD_GUARD char *gd_uint(char *p, const char *end, uint32_t v) {
   char t[11];
   int n = 0;
   do t[n++] = (char)('0' + v % 10); while ((v /= 10) && n < 10);
@@ -156,7 +156,7 @@ static GD_FN const dt_font_t *gd_fit(const char *s, int w, const dt_font_t *f, c
 }
 
 // One paragraph, wrapped at spaces to `w`. Returns its number of lines; draws them when `draw`.
-static GD_FN int gd_wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const char *s, int line_h, int draw) {
+static GD_FN GD_GUARD int gd_wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const char *s, int line_h, int draw) {
   char line[64];
   int lines = 0;
   while (*s) {
@@ -191,7 +191,7 @@ static GD_FN int gd_wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, 
 // "*" bold, "#" big, "+" big and good news, "~" small print. A tab divides a label from its
 // value, and "|" a statement from what it comes to, at the right of the same line. Draws from y
 // down and returns where it ends; nothing is drawn when !draw.
-static GD_FN int gd_body(const gd_view_t *v, const char *text, int y, int gap, int lean, int draw) {
+static GD_FN GD_GUARD int gd_body(const gd_view_t *v, const char *text, int y, int gap, int lean, int draw) {
   char b[224];
   int first = 1;
   while (text && *text) {
@@ -326,7 +326,7 @@ static GD_FN void gd_pic(const gd_view_t *v, int x, int y, int pic) {
 //------------------------------------------------------------------------------
 // Rows, and the lines every guide screen has
 //------------------------------------------------------------------------------
-static GD_FN const char *gd_label(const gd_view_t *v, const char *s) {
+static GD_FN GD_GUARD const char *gd_label(const gd_view_t *v, const char *s) {
   char b[64];
   if (!strchr(s, '$')) return s;
   gd_put(b, b + sizeof b - 1, v, s);
@@ -370,7 +370,7 @@ static GD_FN void gd_chrome(const gd_view_t *v) {
             v->busy ? GD_LEGEND_BUSY : (v->st->flags & GD_F_LIVE) ? GD_LEGEND_LIVE : GD_LEGEND);
 }
 // The line a result ends in: the build, the step, and the figures behind what the screen says
-static GD_FN void gd_code(const gd_view_t *v) {
+static GD_FN GD_GUARD void gd_code(const gd_view_t *v) {
   char b[72], *p;
   const char *e = b + sizeof b - 1;
   const gd_data_t *d = v->d;
@@ -392,7 +392,7 @@ static GD_FN void gd_code(const gd_view_t *v) {
 }
 
 // What stands at the top of a step: its small label, its headline, its heading. Returns the y under them.
-static GD_FN int gd_top(const gd_view_t *v, int y) {
+static GD_FN GD_GUARD int gd_top(const gd_view_t *v, int y) {
   const gd_step_t *st = v->st;
   char b[48];
   dt_color_t c = (st->flags & GD_F_WARN) ? T->warn : (st->flags & GD_F_GOOD) ? T->good : T->strong;
@@ -446,7 +446,7 @@ static const char gd_pad_keys[12] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'
 #define GD_PAD_Y  146
 #define GD_PAD_H  56
 #define GD_PAD_OK_Y (GD_PAD_Y + 4 * GD_PAD_H + 2)
-static GD_FN void gd_pad(const gd_view_t *v, int y) {
+static GD_FN GD_GUARD void gd_pad(const gd_view_t *v, int y) {
   char b[16], *p;
   gd_box_base = GD_HIT_PAD;
   highlight(y, 50, T->accent);
@@ -474,7 +474,7 @@ static GD_FN void gd_pad(const gd_view_t *v, int y) {
   dt_text(DT_W / 2, GD_PAD_OK_Y + 7, &dt_font_bodyb, ok ? T->on_accent : T->accent_text, DT_CENTER, "USE THIS FREQUENCY");
 }
 
-static GD_FN void gd_card(const gd_view_t *v) {
+static GD_FN GD_GUARD void gd_card(const gd_view_t *v) {
   const gd_step_t *st = v->st;
   int y = gd_top(v, DT_STATUS_H + 7);
   int bottom = (st->flags & GD_F_RESULT) ? GD_CODE_Y - 2 : GD_BANNER_Y - 2;
@@ -538,13 +538,13 @@ static GD_FN void gd_curve(const gd_data_t *d, const int16_t *val, int n, int th
   if (k >= 2) dt_polyline(pts, k, thick, c);
 }
 
-static GD_FN void gd_edge_label(uint32_t khz, int align) {
+static GD_FN GD_GUARD void gd_edge_label(uint32_t khz, int align) {
   char b[16];
   gd_round(b, b + sizeof b - 1, khz, 1);
   dt_text(align == DT_LEFT ? gd_g.x : gd_g.x + gd_g.w, gd_g.y + gd_g.h + 2, &dt_font_small, T->muted, align, dt_strdup(b));
 }
 
-static GD_FN void gd_graph(const gd_view_t *v) {
+static GD_FN GD_GUARD void gd_graph(const gd_view_t *v) {
   const gd_step_t *st = v->st;
   const gd_data_t *d = v->d;
   char b[64], *p;
@@ -568,8 +568,10 @@ static GD_FN void gd_graph(const gd_view_t *v) {
   }
   gd_axis(12, y, 296, gh, lo, hi);
   dt_frame(gd_g.x - 1, gd_g.y, gd_g.w + 2, gd_g.h, 1, T->border);
-  dt_hdash(gd_g.x, gd_y(GD_Y_SWR2), gd_g.w, 1, 4, 4, T->two_line);
-  dt_text(gd_g.x + 3, gd_y(GD_Y_SWR2) - 15, &dt_font_small, T->muted, DT_LEFT, "SWR 2");
+  if (!(v->cond & GD_COND('w'))) {                    // (a raw trace says nothing about SWR: no line for it)
+    dt_hdash(gd_g.x, gd_y(GD_Y_SWR2), gd_g.w, 1, 4, 4, T->two_line);
+    dt_text(gd_g.x + 3, gd_y(GD_Y_SWR2) - 15, &dt_font_small, T->muted, DT_LEFT, "SWR 2");
+  }
   if (st->flags & GD_F_TARGET) {
     int tx = gd_x(v->target_khz);
     dt_vdash(tx, gd_g.y + 1, gd_g.h - 2, 1, 3, 3, T->accent);

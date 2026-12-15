@@ -1574,7 +1574,7 @@ static void g_stops_sheet(void)
   const char *s = "stops";
   char name[40], how[96];
   for (int code = 1; code < GD_STOP_CODES; code++) {
-    int halt = code >= GD_STOP_CANARY;
+    int halt = code == GD_STOP_CANARY || code == GD_STOP_ASSERT;
     gx = g_one; gx.stop_code = (uint8_t)code;
     snprintf(name, sizeof name, "%s_G-%02d", halt ? "X_guide_stopped" : "X_stopped", code);
     snprintf(how, sizeof how, "The guide stopped itself, reason %d (simulator only: nothing stops it yet)", code);
@@ -1740,7 +1740,7 @@ static void g_headlines(void)
     }
     g_head_add(st->name, b);
   }
-  for (int code = 1; code < GD_STOP_CODES; code++) { snprintf(b, sizeof b, "G-%02d", code); g_head_add(code >= GD_STOP_CANARY ? "X_guide_stopped" : "X_stopped", b); }
+  for (int code = 1; code < GD_STOP_CODES; code++) { snprintf(b, sizeof b, "G-%02d", code); g_head_add(code == GD_STOP_CANARY || code == GD_STOP_ASSERT ? "X_guide_stopped" : "X_stopped", b); }
   FILE *f = fopen(file, "r");
   expect("LITEVNA64/doc/guide-headlines.md is there", f != NULL);
   while (f && fgets(line, sizeof line, f)) {

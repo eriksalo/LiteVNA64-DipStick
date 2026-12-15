@@ -12,9 +12,9 @@
  * something to set: the calibration wizard's drawing for OPEN, SHORT and LOAD,
  * a number pad and an amount.
  *
- * This is the skeleton: every screen with its wording, and no measuring code.
  * A step that shows a measured figure can be entered only while gd_data_t.have
- * is set, and nothing in the firmware sets it.
+ * is set. Only a measurement job of the port sets it (LITEVNA64/guide_port.c),
+ * and the firmware is built with those switched off.
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
@@ -32,6 +32,17 @@
 #define GD_RO
 #endif
 #define GD_API GD_FN __attribute__((noinline))   // called from outside the guide: never folded into the caller's section
+// A function that writes text into a buffer of its own gets a guard word at the end of its stack
+// frame, checked as it returns (plan, section 3, rule 6): LITEVNA64/compile.sh builds the guide
+// with -fstack-protector-explicit, and dipstick.c has the guard and what is done when it is found changed.
+// Never folded into its caller: the compiler does not carry the guard along, and the buffer
+// would then lie unguarded in the caller's frame. compile.sh counts the functions that have the
+// guard in the image against the ones marked here ("static GD_FN GD_GUARD" at the start of a line).
+#ifdef __arm__
+#define GD_GUARD __attribute__((stack_protect, noinline))
+#else
+#define GD_GUARD
+#endif
 
 enum { GD_CHOICE, GD_CARD, GD_GRAPH, GD_CALSTEP, GD_PAD, GD_AMOUNT };
 
@@ -107,7 +118,8 @@ enum { GD_SHAPE_MAGNET = 8 };
 //   p  a second family is close                  q  a confidence word is earned
 //   r  a tuning run is stored                    s  a measurement was stopped
 //   t  the touch test read NOT QUIET             u  ITU Region 3
-//   v  tuning what a verdict has just named      x  the dip is an echo of another
+//   v  tuning what a verdict has just named      w  the curve is a raw reading: nothing corrects it yet
+//   x  the dip is an echo of another
 //   y  the length could change the answer        z  Settings > Reference is 75 ohm
 #define GD_COND(letter) (1u << (((letter) | 32) - 'a'))
 
@@ -162,8 +174,9 @@ typedef struct {
 } gd_data_t;
 
 // Why the guide stopped by itself (rule 6), shown as G-01 and so on: LITEVNA64/doc/guide-headlines.md
-// says each in a sentence. The first three end on the result screen STOPPED, the others on GUIDE STOPPED.
-enum { GD_STOP_DEADLINE = 1, GD_STOP_FLASH, GD_STOP_SELF_CHECK, GD_STOP_CANARY, GD_STOP_ASSERT, GD_STOP_CODES };
+// says each in a sentence. G-04 and G-05 end on GUIDE STOPPED, the others on the result screen STOPPED.
+enum { GD_STOP_DEADLINE = 1, GD_STOP_FLASH, GD_STOP_SELF_CHECK, GD_STOP_CANARY, GD_STOP_ASSERT, GD_STOP_NO_READING, GD_STOP_NOT_BUILT,
+       GD_STOP_CODES };
 
 // What dt_guide_scr.c draws: the step, and what of the guide's state it needs
 #define GD_ROWS_MAX 10

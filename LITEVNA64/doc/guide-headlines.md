@@ -91,14 +91,17 @@ MHz: `915 AND 2440 MHz`.
 
 `STOPPED G-nn` is a result screen with BACK, which leads to where the
 measurement was started: nothing else was changed and it can be tried again. `GUIDE STOPPED` has no keys: the tester is
-switched off and on. Nothing in this build stops the guide yet; the codes are
-here so that the screens can be read.
+switched off and on. In the firmware only `G-04` can come up so far, because nothing
+in it measures yet: the measurement job that the other codes belong to is written, and
+runs in the PC simulator only (`LITEVNA64/guide_port.c`).
 
 | Screen | Headline | Meaning |
 |---|---|---|
-| `X_stopped` | `STOPPED G-01` | The screen for the three codes that follow; the number in it is the code. |
+| `X_stopped` | `STOPPED G-01` | The screen for the codes below that are on `X_stopped`; the number in it is the code. |
 | `X_stopped` | `G-01` | A step took longer than its time limit. |
 | `X_stopped` | `G-02` | A write to the guide's own flash area failed or did not read back. |
-| `X_stopped` | `G-03` | A check of the guide's own arithmetic on a known reading failed. |
-| `X_guide_stopped` | `G-04` | The marker at the end of the stack was overwritten. |
+| `X_stopped` | `G-03` | A check of the guide's own arithmetic on a known figure failed. |
+| `X_guide_stopped` | `G-04` | The guard word in the stack frame of a guide function was found changed. |
 | `X_guide_stopped` | `G-05` | Something the code takes for granted did not hold. |
+| `X_stopped` | `G-06` | Too many points gave no reading: more than three in a row, or more than one in ten. |
+| `X_stopped` | `G-07` | The measurement needs a part of the guide that is not built yet. |

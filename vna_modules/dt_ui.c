@@ -1581,7 +1581,7 @@ static void dt_cal_leave(void) {
 static void dt_back(void) {
   switch (U.view) {
 #ifdef DT_GUIDE
-    case V_GUIDE:     gd_back(); break;
+    case V_GUIDE:     gd_on_back(); break;
 #endif
 #ifdef DT_LITEVNA
     // As the menu's first row does it: with the band's own range and calibration. What is being
@@ -1903,7 +1903,7 @@ static void dt_select(void) {
   case V_HELP: dt_back(); break;
   case V_CABLE_TBL: dt_back(); break;
 #ifdef DT_GUIDE
-  case V_GUIDE: gd_choose(); break;
+  case V_GUIDE: gd_on_choose(); break;
 #endif
   case V_MENU:
     switch (U.sel) {
@@ -2010,7 +2010,7 @@ static void dt_select(void) {
 
 static void dt_move(int dir) {
 #ifdef DT_GUIDE
-  if (U.view == V_GUIDE) { gd_move(dir); return; }
+  if (U.view == V_GUIDE) { gd_on_move(dir); return; }
 #endif
   if (U.view == V_TUNE) { dt_tune_move(dir); return; }
   if (U.view == V_COAXT) {                         // jog sets the real length
@@ -2065,7 +2065,7 @@ static void dt_move(int dir) {
 static void dt_key(int k) {
   switch (U.view) {
 #ifdef DT_GUIDE
-  case V_GUIDE: gd_key(k); break;
+  case V_GUIDE: gd_on_key(k); break;
 #endif
   case V_CHECK:                                    // MENU, down, BAND or CLEAR, up, SAVE or CAL
     if (k == 0) dt_go(V_MENU, M_CHECK);
@@ -2228,7 +2228,7 @@ static void dt_touch(int lx, int ly) {
   int x, y;
   dt_touch_to_portrait(lx, ly, &x, &y);
 #ifdef DT_GUIDE
-  if (U.view == V_GUIDE && gd_touch(x, y)) return;   // first: while the guide measures, a tap anywhere only stops it
+  if (U.view == V_GUIDE && gd_on_touch(x, y)) return;   // first: while the guide measures, a tap anywhere only stops it
 #endif
   if (y < DT_STATUS_H && x < DT_W / 2) { dt_help_open(); return; }   // tap the title: help
   if (y >= DT_KEYS_Y) {

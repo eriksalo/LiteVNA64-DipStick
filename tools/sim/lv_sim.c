@@ -86,7 +86,7 @@
 #define US_LOOP      20           // AetherVNA's main loop around dipstick_poll()
 
 enum { DEV_NOTHING, DEV_OPEN, DEV_SHORT, DEV_LOAD, DEV_RESISTOR, DEV_ANTENNA, DEV_READS_AS };
-enum { HALT_NONE, HALT_POWER_CUT, HALT_BOOTLOADER, HALT_STUCK };
+enum { HALT_NONE, HALT_POWER_CUT, HALT_BOOTLOADER, HALT_STUCK, HALT_WATCHDOG, HALT_GUIDE_STOPPED };
 enum { EV_KEYS, EV_TOUCH, EV_LIFT };
 enum { LATCH_OFF, LATCH_BLIT, LATCH_FRAME, LATCH_AVERAGING, LATCH_TIME, LATCH_CUE };   // keep the picture: before the next frame, after it, ...
 #define SIM_SEED    0x2545F491u
@@ -191,6 +191,46 @@ static struct {
   char flash_bad_s[80];
   // the rest of the board
   int vbat_mv, bootloader;
+  // the Antenna Guide's own measuring (guide_port.c), and the rules it is held to (sim_guide_rules)
+  int rf_on;                              // a signal source is on: any reading switches one on, lv_rf_off() both off
+  int usb_host, usb_conf;                 // a computer was seen on USB; it has set the link up
+  uint64_t usb_host_at, usb_conf_at;      // ... or is seen, or sets it up, from this moment on (0: not)
+  uint64_t usb_conf_until;                // ... and the link set up at usb_conf_at is lost again at this moment (0: it stays)
+  uint64_t usb_gone_from, usb_gone_until; // between these two moments no computer is seen, whatever the above say
+  uint64_t open_after, open_us;           // a held jog whose contact opens for open_us just as it is read: at reading
+  int open_read;                          // number open_read of those made after the moment open_after (0: none)
+  // AetherVNA's main loop (aether/main.c), the part of it that hands over to the bootloader: its own
+  // note that the link was set up once, taken once a turn before it calls the port; when its 10 s
+  // began (0: not running); and whether it has handed over since switch-on
+  int main_conf, main_gone;
+  uint64_t main_host_us;
+  long main_handovers;                    // times it handed over, in the whole run
+  int gd_usb_boot;                        // ... of them, with the jog itself down for 5 ms or more: the chip restarts into its ROM loader
+  long polls_done;                        // times dipstick_poll() went back to the main loop
+  int adc_ready;                          // lv_sweep_begin() was called in this turn of the main loop, and no temperature reading since
+  int gd_adc, gd_range;                   // readings of the guide's without that; readings asked for outside what the board tunes to
+  int flash_silent;                       // the next so many writes say they were made and leave flash as it was
+  int redraw_press_ms;                    // click_in_redraw: the press lasts this long (0: a click that ends inside the redraw)
+  int gd_fail_every; long gd_point_no; uint32_t gd_last_khz;   // every so many points of the guide's give no reading in any try
+  int temp_mv;
+  long gd_readings, gd_rf_offs;           // readings the guide asked for itself; times it switched the signal off
+  uint32_t gd_khz[1300];                  // the frequencies of the readings of the job now running, tries and all
+  int gd_n_khz;
+  int spike_every, slow_us;               // every so many readings one is far off; every reading takes this much longer
+  long jog_at_reading; int jog_at_ms;     // the jog goes down as the guide's reading number N returns, for this long
+  uint64_t jog_at_us;                     // ... and when that was
+  int grid_bad;                           // the guide's check of its grid fails
+  uint64_t gd_rf_on_us, gd_rf_off_us;     // when the guide's signal last came on, and when it last went off
+  int crumb_trap;                         // the unit stops, as the watchdog would stop it, when the breadcrumb is set in this handler
+  int guide_stopped, halt_rf, halt_spins, halt_other;   // GUIDE STOPPED is up; the signal was on as it was drawn; board calls after it
+  uint32_t gd_job;                        // the job as it last was: phase and point
+  uint64_t gd_prev_us;                    // when the board call before this one began
+  int gd_jog_work, gd_rf_leak, gd_avg_leak, gd_crumb_left, gd_usb_back;
+  long gd_flash_calls; int gd_flash_out;  // erases and writes the guide made; those outside its own part of flash
+  struct { uint8_t erase; uint32_t addr, len; } gd_flash_log[8];   // ... and the first eight of them since the script set gd_flash_n to 0
+  int gd_flash_n;
+  long jog_at_flash; int jog_at_flash_us; // the jog goes down this long after the guide's call number N to flash begins, for jog_at_ms
+  char gd_bad_s[160];
   // the test run
   int fails, salt, disturb, fuzz;         // --salt, --disturb and --fuzz, 0 without
   uint32_t fz_rng;                        // t_fuzz: its own run of random numbers
@@ -229,7 +269,12 @@ static void sim_tick(uint64_t us)
 //------------------------------------------------------------------------------
 // Time, start-up, battery
 //------------------------------------------------------------------------------
-uint32_t lv_ms(void) { sim_watch(); sim_tick(US_CALL); return (uint32_t)(sim.us / 1000); }
+uint32_t lv_ms(void)
+{
+  // GUIDE STOPPED loops on this call and nothing else, for good: the script switches the unit off
+  if (sim.guide_stopped) { sim_tick(US_CALL); if (++sim.halt_spins >= 1000) sim_halt(HALT_GUIDE_STOPPED); return (uint32_t)(sim.us / 1000); }
+  sim_watch(); sim_tick(US_CALL); return (uint32_t)(sim.us / 1000);
+}
 void lv_sleep_ms(uint32_t ms) { sim_watch(); sim_tick((uint64_t)ms * 1000); }
 int lv_usb_busy(void)
 {
@@ -302,7 +347,7 @@ static double complex sim_raw(double f)
   return ed + er * g / (1 - es * g);
 }
 
-void lv_sweep_begin(void) { sim_watch(); sim_tick(US_CALL); sim.sweep_reads = 0; sim.sweeps++; }
+void lv_sweep_begin(void) { sim_watch(); sim_tick(US_CALL); sim.sweep_reads = 0; sim.sweeps++; sim.adc_ready = 1; }
 void lv_set_averaging(int n)
 {
   sim_watch();
@@ -321,6 +366,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   sim_tick((uint64_t)n * US_CAPTURE);
   sim.sweep_reads++; sim.key_reads = 0;
   sim.last_hz = hz;
+  sim.rf_on = 1;
   *re = *im = 0;
   if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
   if (sim.fail_if && sim.fail_if(hz)) return -1;
@@ -399,6 +445,11 @@ int lv_keys(void)
     sim_event(sim.us + 400000, EV_KEYS, 0, 0);
   }
   sim_levels(1);
+  if (sim.open_read && sim.us >= sim.open_after && !--sim.open_read && sim.keys) {
+    sim_event(sim.us + sim.open_us, EV_KEYS, sim.keys, 0);
+    sim_event(sim.us, EV_KEYS, 0, 0);
+    sim_levels(0);
+  }
   if (sim.keys) sim_seen();
   if (sim.keys) {
     // A press, as the firmware reads it, is over when the jog has read released for 19 ms. A reading
@@ -477,7 +528,7 @@ void lv_blit_swapped(int x, int y, int w, int h, uint16_t *px)
   if (y == 0 && sim.click_in_redraw) {    // a jog click that begins and ends while this redraw is going out
     sim.click_in_redraw = 0;
     sim_event(sim.us + 20000, EV_KEYS, LV_KEY_RIGHT, 0);
-    sim_event(sim.us + 140000, EV_KEYS, 0, 0);
+    sim_event(sim.us + (sim.redraw_press_ms ? 20000 + (uint64_t)sim.redraw_press_ms * 1000 : 140000), EV_KEYS, 0, 0);
   }
   for (int i = 0; i < w * h; i++) px[i] = (uint16_t)((px[i] >> 8) | (px[i] << 8));   // in place, as the board does
   if (!sim_lcd_inside(x, y, w, h)) return;
@@ -506,7 +557,9 @@ void lv_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
 {
   int w = lv_text_width(s, scale), h = 8 * scale, cx = x;
   int cue = !strcmp(s, SIM_CUE);          // the jog's cue is not one of the port's plain screens: kept apart from their text
+  int stopped = !strcmp(s, "Let go of the jog. Switch off and on.");   // the last line of GUIDE STOPPED
   sim_watch();
+  if (!strcmp(s, "GUIDE STOPPED")) sim.halt_rf = sim.rf_on;
   if (!cue && sim.n_lvt < 24) snprintf(sim.lvt[sim.n_lvt++], SIM_TEXT_LEN, "%s", s);
   sim.lvt_rot = sim.rot_alt; sim.lvt_us = sim.us;
   if (!sim_lcd_inside(x, y, w, h)) return;          // (the real routine clips at 480, the panel's long side)
@@ -525,6 +578,7 @@ void lv_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
   }
   sim_lcd_cost(w, h);
   if (cue) sim_cue_drawn();
+  if (stopped) sim.guide_stopped = 1;
 }
 
 // DipStick's own text goes through dt_text(). The linker hands every call to this first
@@ -623,12 +677,39 @@ static void sim_flash_begun(uint32_t addr)
                                    addr, sim.us / 1e6, (sim.us - since) / 1e6);
   }
 }
+// An erase or a write made by the Antenna Guide (from a pass of its job or from one of its
+// handlers: its breadcrumb is set then, see guide_port.c) lies in the guide's own part of flash
+static void sim_flash_guide(uint32_t addr, uint32_t len, int erase)
+{
+#ifdef DT_GUIDE
+  extern int sim_in_guide(void);
+  if (!sim_in_guide()) return;
+  sim.gd_flash_calls++;
+  if (sim.gd_flash_n < 8) {
+    sim.gd_flash_log[sim.gd_flash_n].erase = (uint8_t)erase;
+    sim.gd_flash_log[sim.gd_flash_n].addr = addr;
+    sim.gd_flash_log[sim.gd_flash_n++].len = len;
+  }
+  if (sim.jog_at_flash && sim.gd_flash_calls == sim.jog_at_flash) {
+    sim.jog_at_us = sim.us + (uint64_t)sim.jog_at_flash_us;
+    sim_event(sim.jog_at_us, EV_KEYS, LV_KEY_RIGHT, 0);
+    sim_event(sim.jog_at_us + (uint64_t)sim.jog_at_ms * 1000, EV_KEYS, 0, 0);
+  }
+  if (addr < LV_GUIDE_BASE || addr > LV_GUIDE_END || len > LV_GUIDE_END - addr) {
+    if (!sim.gd_flash_out++) printf("  FAIL the guide erased or wrote outside its own part of flash: 0x%08X, %u bytes\n", addr, len);
+    sim.fails++;
+  }
+#else
+  (void)addr; (void)len; (void)erase;
+#endif
+}
 
 int lv_flash_erase(uint32_t addr, uint32_t len)
 {
   sim_watch();
   sim_flash_begun(addr);
   sim.flash_calls++;
+  sim_flash_guide(addr, len, 1);
   if (!sim_flash_inside(addr, len)) return sim_flash_refuse("erase outside the area", addr, len);
   if (addr & (LV_FLASH_SECTOR - 1)) return sim_flash_refuse("erase not on a sector boundary", addr, len);
   if (len & (LV_FLASH_SECTOR - 1)) sim_flash_refuse("erase of part of a sector (the whole sector goes)", addr, len);
@@ -654,9 +735,11 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
   sim_watch();
   sim_flash_begun(addr);
   sim.flash_calls++;
+  sim_flash_guide(addr, len, 0);
   if (!sim_flash_inside(addr, len + (len & 1))) return sim_flash_refuse("write outside the area", addr, len);
   if (addr & 1) return sim_flash_refuse("write at an odd address", addr, len);
   if (sim.flash_fail > 0) { sim.flash_fail--; return 0; }
+  if (sim.flash_silent > 0) { sim.flash_silent--; sim_tick((uint64_t)(len / 2) * US_PROGRAM); return 1; }   // a chip that says yes and wrote nothing
   int cut = sim.flash_cut && --sim.flash_cut == 0, ok = 1;
   uint32_t n = cut ? (len / 2) & ~1u : len, i;
   sim_flash_writable(1);
@@ -678,6 +761,110 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
 //------------------------------------------------------------------------------
 // The port itself
 //------------------------------------------------------------------------------
+#ifdef DT_GUIDE
+//------------------------------------------------------------------------------
+// The board as the Antenna Guide's own measuring uses it. A model made up on a
+// PC: the raw signal of sim_raw() carried on to 6 GHz, with a small step of its
+// own at each frequency where the hardware changes something (the divider's
+// edges and the two changes of gain, as board.c lists them), more noise above
+// 3 GHz, and a reference level that falls with frequency and jumps with the
+// gain. It says nothing about what the unit does there.
+//------------------------------------------------------------------------------
+static const double sim_gd_edges[7] = {187.5e6, 375e6, 750e6, 1500e6, 2800e6, 3000e6, 5300e6};
+static double complex sim_raw_khz(uint32_t khz)
+{
+  double f = khz * 1e3;
+  double complex raw = sim_raw(f);
+  for (int i = 0; i < 7; i++) if (f >= sim_gd_edges[i]) raw *= (1 + (i & 1 ? -0.035 : 0.045)) * cexp(_Complex_I * (0.11 + 0.03 * i));
+  return raw;
+}
+static double sim_ref_khz(uint32_t khz)
+{
+  double f = khz * 1e3, level = 1400 / (1 + (f / 2.2e9) * (f / 2.2e9));
+  return level * (f < 2800e6 ? 1.9 : f < 5300e6 ? 3 : 8) / 1.9;
+}
+static void sim_guide_bad(int *count, const char *what)
+{
+  if (!(*count)++) snprintf(sim.gd_bad_s, sizeof sim.gd_bad_s, "%s, %.4f s after switch-on", what, sim.us / 1e6);
+}
+int lv_measure_s11_khz(uint32_t khz, float *re, float *im, float *ref)
+{
+  int n = sim.avg ? sim.avg : khz < 187500u ? 1 : khz < 3000000u ? 2 : 4;
+  uint64_t since = 0;
+  sim_watch();
+  // The rule (plan, section 3, rule 1) is about the jog itself: no reading of the guide's is begun,
+  // and so the signal never switched on, with the jog down. 5 ms are allowed for a jog that goes
+  // down between the firmware's last look at it and this.
+  if (sim_jog_now(&since) && sim.us - since >= 5000) sim_guide_bad(&sim.gd_jog_work, "a reading of the guide's was begun with the jog itself down for 5 ms or more");
+  // Every pass of the guide's that measures sets the ADC up first (plan, D8): the main loop has had its turn since the last one
+  if (!sim.adc_ready) sim_guide_bad(&sim.gd_adc, "a reading of the guide's was made in a turn of the main loop that had not set the ADC up first (lv_sweep_begin)");
+  // The board tunes from 50 kHz to 6.3 GHz (aether/vna.c) and gives no reading outside that
+  if (khz < 50u || khz > 6300000u) { sim_guide_bad(&sim.gd_range, "the guide asked for a reading at a frequency the board cannot tune to"); *re = *im = *ref = 0; return -1; }
+  if (!sim.rf_on) sim.gd_rf_on_us = sim.us;
+  sim.rf_on = 1;
+  if (sim.slow_us) sim.read_skip = 1;     // (a reading made slow by the script: not a stretch to hold the firmware to)
+  sim.captures += n; sim.gd_readings++;
+  if (sim.gd_n_khz < 1300) sim.gd_khz[sim.gd_n_khz++] = khz;
+  if (lv_usb_busy()) sim.busy_readings++;
+  sim_tick((uint64_t)n * US_CAPTURE + (uint64_t)sim.slow_us);
+  *re = *im = *ref = 0;
+  if (sim.jog_at_reading && sim.gd_readings == sim.jog_at_reading) {
+    sim.jog_at_us = sim.us;
+    sim_event(sim.us, EV_KEYS, LV_KEY_RIGHT, 0);
+    sim_event(sim.us + (uint64_t)sim.jog_at_ms * 1000, EV_KEYS, 0, 0);
+  }
+  if (khz != sim.gd_last_khz) { sim.gd_last_khz = khz; sim.gd_point_no++; }
+  if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
+  if (sim.gd_fail_every && sim.gd_point_no % sim.gd_fail_every == 0) return -1;
+  double complex raw = sim_raw_khz(khz);
+  double sd = sim.noise_off ? 0 : (khz < 3000000u ? 2e-4 : 8e-4) / sqrt(n);
+  if (sim.spike_every && sim.gd_readings % sim.spike_every == 0) raw *= 2.5;
+  *re = (float)(creal(raw) + sd * sim_noise(&sim.rng));
+  *im = (float)(cimag(raw) + sd * sim_noise(&sim.rng));
+  *ref = (float)sim_ref_khz(khz);
+  return sim.meas_flag;
+}
+void lv_rf_off(void) { sim_watch(); sim_tick(8 * US_CALL); if (sim.rf_on) sim.gd_rf_off_us = sim.us; sim.rf_on = 0; sim.gd_rf_offs++; }
+// A computer seen, and the link set up, as they were at the moment t
+static int sim_usb_at(uint64_t t)
+{
+  int host = sim.usb_host || (sim.usb_host_at && t >= sim.usb_host_at);
+  int conf = sim.usb_conf || (sim.usb_conf_at && t >= sim.usb_conf_at && !(sim.usb_conf_until && t >= sim.usb_conf_until));
+  if (t >= sim.usb_gone_from && t < sim.usb_gone_until) return 0;     // (a reset of the bus clears both, aether/usb.c)
+  return (host ? LV_USB_HOST : 0) | (conf ? LV_USB_CONFIGURED : 0);
+}
+int lv_usb_state(void) { return sim_usb_at(sim.us) | (lv_usb_busy() ? LV_USB_SETTING_UP : 0); }
+int lv_temp_mv(void) { sim_watch(); sim_tick(US_CALL); sim.adc_ready = 0; return sim.temp_mv; }
+// What AetherVNA's main loop does about USB on every turn, before it calls the port (aether/main.c):
+// it notes a link that is set up, once and for good; and a computer that is seen and has set
+// nothing up for 10 s makes it hand over to the bootloader, which restarts the chip, whatever the
+// jog reads. Here that is counted and the unit runs on, so that the scripts need not end there;
+// with the jog down it is the one thing rule 8 is there to prevent, and a rule broken. (5 ms are
+// allowed, as everywhere: a jog pushed in the very moment of the hand-over is beyond what the
+// port can do anything about.) Its look at the link lies half-way between two calls of the port.
+static void sim_main_usb(void)
+{
+  uint64_t t = sim.us >= US_LOOP / 2 ? sim.us - US_LOOP / 2 : 0, since = 0;
+  int s = sim_usb_at(t);
+  if (s & LV_USB_CONFIGURED) sim.main_conf = 1;
+  else if (!sim.main_conf && (s & LV_USB_HOST)) {
+    if (!sim.main_host_us) sim.main_host_us = t ? t : 1;
+    else if (t - sim.main_host_us > 10000000ull && !sim.main_gone) {
+      sim.main_gone = 1; sim.main_handovers++;
+      if (sim_jog_now(&since) && sim.us - since >= 5000)
+        sim_guide_bad(&sim.gd_usb_boot, "the main loop handed over to the bootloader with the jog down: the chip restarts into its ROM loader");
+    }
+  } else if (!sim.main_conf) sim.main_host_us = 0;
+}
+// The breadcrumb has just been set (GP_CRUMB_HOOK in guide_port.c): the script may stop the unit here
+static void sim_crumb_hook(int where)
+{
+  if (sim.crumb_trap && sim.crumb_trap == where) { sim.crumb_trap = 0; sim_halt(HALT_WATCHDOG); }
+}
+#define GP_CRUMB_HOOK() sim_crumb_hook(gp_crumb_rec.where)
+#define GP_GRID_IS(n) ((n) == GP_GRID_POINTS && !sim.grid_bad)
+#endif
+
 #undef I                                  // complex.h's; the maths above uses _Complex_I
 #include "../../LITEVNA64/dipstick.c"
 
@@ -750,11 +937,59 @@ static void sim_acted_now(uint32_t a[SIM_ACTED])
 // that was begun with the jog let go is then carried to its end: what it changes after that, in
 // the same turn of the main loop, is not a new action. (One turn takes one press or tap.) Flash is
 // not part of that allowance: sim_flash_begun judges every erase and write by the jog itself.
+#ifdef DT_GUIDE
+// What the guide's measuring is held to, looked at with every call to the board (plan, section 3
+// and section 6, item 1). The signal: off whenever the guide owns the radio and no phase that
+// measures is running. Averaging: the guide's one capture a point only in such a phase, and
+// never on another screen. The job: no step forward (a phase begun, a point taken) once the
+// jog itself has been down for 5 ms, whatever the firmware last read of it; ending, which only
+// switches things off, is allowed, and so is the step to DONE, which does the same; what DONE
+// works out and saves is held to the rule by the flash calls. "Down for 5 ms" is asked of the
+// moment the board call before this one began: a reading begun with the jog up is finished, and
+// its point kept.
+int sim_in_guide(void) { return gp_crumb_rec.magic == GP_CRUMB_MAGIC; }
+// --grid: the survey's grid as the arithmetic of guide_port.c gives it, in the layout of the table in LITEVNA64/guide_grid.h
+static int sim_print_grid(void)
+{
+  gp_grid_t g = {GP_F_LO, 0};
+  uint32_t f;
+  for (int n = 0; n < 2 * GP_POINTS_MAX && (f = gp_grid_next(&g)) != 0; n++) printf("%s%7u,", n % 8 ? " " : n ? "\n  " : "  ", f);
+  printf("\n");
+  return 0;
+}
+static void sim_guide_rules(void)
+{
+  int measuring = gp_running() && gp.phase < GP_PHASES && gp_phases[gp.phase].measures;
+  uint64_t since = 0;
+  if (gp.owns && sim.rf_on && !measuring) sim_guide_bad(&sim.gd_rf_leak, "the signal is on while the guide owns the radio and no phase that measures is running");
+  if (sim.avg == GP_SURVEY_AVG && (!measuring || !U.active || U.view != V_GUIDE))
+    sim_guide_bad(&sim.gd_avg_leak, "averaging is still set as the guide sets it, outside a phase of its that measures");
+  uint32_t job = (uint32_t)gp.phase << 24 | (uint32_t)gp.primed << 16 | gp.point;
+  if (job != sim.gd_job) {
+    int ends = gp.phase == GP_IDLE || gp.phase == GP_STOPPED || gp.phase == GP_DONE;   // (to DONE: the signal goes off)
+    if (!ends && sim_jog_now(&since) && sim.gd_prev_us > since && sim.gd_prev_us - since >= 5000)
+      sim_guide_bad(&sim.gd_jog_work, "the guide's job went on with the jog itself down for 5 ms or more");
+    sim.gd_job = job;
+  }
+  sim.gd_prev_us = sim.us;
+}
+#endif
 static void sim_watch(void)
 {
   uint32_t now[SIM_ACTED];
   if (!sim.powered) return;
+#ifdef DT_GUIDE
+  if (sim.guide_stopped) sim.halt_other++;          // GUIDE STOPPED asks the board for the time and for nothing else
+  sim_guide_rules();
+#endif
   sim_acted_now(now);
+#ifdef DT_GUIDE
+  // The guide's job switching itself off is not an action: a phase that runs out of time ends,
+  // and one that has taken its last point is over, and averaging goes back to automatic with the
+  // signal, whether the jog is held or not
+  if (sim.acted[SIM_ACTED_FLASH + 1] == GP_SURVEY_AVG && now[SIM_ACTED_FLASH + 1] == 0 && (gp.phase == GP_STOPPED || gp.phase == GP_DONE))
+    sim.acted[SIM_ACTED_FLASH + 1] = 0;
+#endif
   if (!memcmp(now, sim.acted, sizeof now)) return;
   // (Nor is starting up an action. A new unit reads the jog as it starts, before it saves its
   // settings for the first time, and starts whether the jog is held or not.)
@@ -828,6 +1063,7 @@ static void sim_statics(int put_back)
     {(const char *)&sim, sizeof sim}, {(const char *)golden_got, sizeof golden_got}, {(const char *)&golden_n, sizeof golden_n},
 #ifdef DT_GUIDE
     {(const char *)&gk, sizeof gk},
+    {(const char *)&gp_crumb_rec, sizeof gp_crumb_rec},   // .noinit on the unit: a restart does not clear it
 #endif
   };
   if (!put_back) {
@@ -885,8 +1121,25 @@ static int poll(void)
   if (setjmp(sim.halt)) { sim.in_poll = 0; return 0; }
   sim.in_poll = 1;
   sim.turn++;
+#ifdef DT_GUIDE
+  sim_main_usb();
+#endif
   dipstick_poll();
   sim.in_poll = 0;
+  sim.polls_done++;
+#ifdef DT_GUIDE
+  if (gp_crumb_rec.magic == GP_CRUMB_MAGIC) sim_guide_bad(&sim.gd_crumb_left, "the breadcrumb was left set when the main loop got its turn");
+  // Rule 8: not back to the main loop with the jog down while a computer is seen and the main
+  // loop (its own note, not the port's) has not seen the link set up. The jog itself, down for
+  // 5 ms or more: the port's last look at it is that close to its return.
+  uint64_t since = 0;
+  if (GUIDE_MEASURES && sim_jog_now(&since) && sim.us - since >= 5000 && (sim_usb_at(sim.us) & LV_USB_HOST) && !sim.main_conf)
+    sim_guide_bad(&sim.gd_usb_back, "back in the main loop with the jog down, and a computer seen on USB that has set nothing up");
+  // ... and the port's note that the link was set up is never ahead of the main loop's
+  if (GUIDE_MEASURES && gp_usb_was_set_up && !sim.main_conf)
+    sim_guide_bad(&sim.gd_usb_back, "the port holds the USB link for set up, and the main loop has not seen it so");
+  sim.adc_ready = 0;                                  // the main loop's turn: its temperature reading may come now
+#endif
   sim.us += US_LOOP;
   sim.poll_end_us = sim.us;
   return 1;
@@ -1098,6 +1351,9 @@ static void power_on(void)
   sim.flash_end_us = 0; sim.cue_save = 0;
   sim_acted_now(sim.acted);
   sim.rot_alt = sim.backlight = sim.avg = sim.capture = 0;
+  sim.rf_on = sim.guide_stopped = sim.halt_spins = sim.halt_other = sim.halt_rf = 0;
+  sim.gd_job = 0; sim.gd_prev_us = 0; sim.gd_last_khz = 0;
+  sim.main_conf = sim.main_gone = sim.adc_ready = 0; sim.main_host_us = 0;
   sim.rng = sim.seed;
   sim.latch_arm = LATCH_BLIT; sim.latch_have = 0;     // the power-on screen, as it is when the menu starts to cover it
 }
@@ -1159,6 +1415,12 @@ static void section(const char *title, int saved)
   sim.touch_jump = sim.touch_reads = sim.touch_bounce = sim.end_click = 0;
   sim.touch_gap_us = 2500;
   sim.fail_if = NULL;
+  sim.usb_host = sim.usb_conf = sim.spike_every = sim.slow_us = sim.crumb_trap = 0;
+  sim.usb_host_at = sim.usb_conf_at = sim.usb_conf_until = sim.usb_gone_from = sim.usb_gone_until = 0;
+  sim.flash_silent = 0;
+  sim.redraw_press_ms = sim.gd_fail_every = sim.grid_bad = 0;
+  sim.jog_at_reading = sim.jog_at_flash = 0;
+  sim.temp_mv = 1430;
   if (saved == SAVED_ERASED) {
     sim_flash_writable(1);
     memset(SIM_FLASH, 0xFF, SIM_FLASH_SIZE);
@@ -4254,10 +4516,16 @@ static void t_fuzz(long n, uint32_t seed, int taps)
 
 #ifdef DT_GUIDE
 #include "lv_sim_guide.c"                 // the Antenna Guide's own script: t_guide()
+#if GUIDE_MEASURES
+#include "lv_sim_job.c"                   // ... and, in a build that measures, the script of its measurement job: t_job()
+#endif
 #endif
 
 int main(int argc, char **argv)
 {
+#ifdef DT_GUIDE
+  if (argc == 2 && !strcmp(argv[1], "--grid")) return sim_print_grid();
+#endif
   setvbuf(stdout, NULL, _IOLBF, 0);
   printf("DipStick for the LiteVNA 64 in the simulator (build %s %s)\n", DT_BUILD, DT_BUILD_ID);
   signal(SIGALRM, sim_out_of_time);
@@ -4287,7 +4555,11 @@ int main(int argc, char **argv)
 #ifdef DT_GUIDE
   // A build with the Antenna Guide has another main menu and another row highlighted at
   // switch-on, which the numbered sections below do not expect: it runs the guide's script
+#if GUIDE_MEASURES
+  return t_job(argc, argv);
+#else
   return t_guide(argc, argv);
+#endif
 #endif
   if (sim.fuzz) {
     t_first_start();
