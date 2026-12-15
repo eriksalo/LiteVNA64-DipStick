@@ -44,7 +44,7 @@ models. This fork adds the LiteVNA 64, and things to go with it:
 | 3 | **Antenna Guide**: finds out what an unknown antenna is for, 100 MHz to 6 GHz | V0.2 |
 | 4 | **LET GO**: a hold acts when you release the jog, so nothing starts by accident | V0.2 |
 | 5 | **2.4 GHz band** for WiFi and Bluetooth antennas | V0.2 |
-| 6 | **Build id** on the About screen, checked against the file you installed | V0.2 |
+| 6 | **Build id** on the About screen, to tell which file a unit runs | V0.2 |
 | 7 | **User's guide** for this unit ([PDF](doc/DipStick-LiteVNA64-Users-Guide.pdf)) | V0.2 |
 
 V0.2 is in development on the
@@ -145,9 +145,9 @@ The user's guide describes V0.2-m1 and says where V0.1 differs.
 ## Install
 
 You need a USB **data** cable and a computer with Python 3. These are the steps
-for V0.1; for a V0.2 file use the newer `lv_flash.py` in `LITEVNA64/`, as the
-[user's guide](doc/DipStick-LiteVNA64-Users-Guide.pdf) (chapter 4) and the
-[technical notes](LITEVNA64/README.md#install) describe.
+for V0.1. For a V0.2 file use the newer `lv_flash.py` from the
+[`antenna-guide`](../../tree/antenna-guide/LITEVNA64) branch, as the
+[user's guide](doc/DipStick-LiteVNA64-Users-Guide.pdf) (chapter 4) describes.
 
 1. Download the **stock firmware** for your unit from
    [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna) and keep it. (It did
