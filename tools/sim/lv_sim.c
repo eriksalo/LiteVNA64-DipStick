@@ -115,6 +115,7 @@ static struct {
   int dev;
   double dev_f, dev_q, dev_r, dev_x;
   int noise_off, avg, meas_fail;          // meas_fail: this many readings fail, once `readings` has passed fail_after
+  uint32_t last_hz;                       // the frequency last asked for
   uint32_t seed, rng, rng_cal;            // the section's seed; the noise of ordinary readings, and of a calibration step's
   long captures, readings, fail_after, busy_readings;   // busy_readings: taken while the computer was setting up USB
   uint64_t avg_on_us, avg_took_us;        // when averaging was last forced, and for how long
@@ -317,6 +318,7 @@ int lv_measure_s11(uint32_t hz, float *re, float *im)
   if (lv_usb_busy()) sim.busy_readings++;
   sim_tick((uint64_t)n * US_CAPTURE);
   sim.sweep_reads++; sim.key_reads = 0;
+  sim.last_hz = hz;
   *re = *im = 0;
   if (sim.readings++ >= sim.fail_after && sim.meas_fail > 0) { sim.meas_fail--; return -1; }
   if (sim.fail_if && sim.fail_if(hz)) return -1;
@@ -1782,6 +1784,24 @@ static void t_tune(void)
   tap_text("3"); tap_text("5"); tap_text("0"); tap_text("0"); tap_key("MHz");
   expect("3500 MHz is refused: Too high for this unit", U.view == V_KEYPAD && says("Too high for this unit"));
   tap_key("BACK"); expect_view(V_TUNE, -1);
+  // The unit begins at 50 kHz (FREQUENCY_MIN): below that it would measure at 50 kHz, and the
+  // reading must not be shown under the frequency typed
+  static const char *const low[] = {"20", "49", "10"};
+  for (unsigned i = 0; i < sizeof low / sizeof low[0]; i++) {
+    char b[120];
+    tap_key("FREQ");
+    tap_text((char[]){low[i][0], 0}); tap_text((char[]){low[i][1], 0}); tap_key("kHz");
+    snprintf(b, sizeof b, "%s kHz is refused: Too low: 50 kHz or more. Tune Mode stays at 146 MHz", low[i]);
+    expect(b, U.view == V_KEYPAD && says("Too low: 50 kHz or more") && U.tune_f == 146000000 && !sim.txt_bad);
+    tap_key("BACK"); expect_view(V_TUNE, -1);
+  }
+  tap_key("FREQ");
+  tap_text("5"); tap_text("0"); tap_key("kHz");
+  idle(1);
+  expect("50 kHz is taken: Tune Mode measures at 50 kHz", U.view == V_TUNE && U.tune_f == 50000 && frequency0 == 50000 && frequency1 == 50000 && sim.last_hz == 50000);
+  tap_key("FREQ");
+  tap_text("1"); tap_text("4"); tap_text("6"); tap_key("MHz");
+  expect("and back to 146 MHz", U.view == V_TUNE && U.tune_f == 146000000);
   hold_left(); expect_view(V_MENU, M_TUNE);
   // Tune Mode's readings are all of one frequency: they are no result for the band. Straight from
   // there to Antenna Check, by two taps, there is no time for a sweep of the band in between

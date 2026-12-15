@@ -1794,6 +1794,10 @@ static void dt_kp_enter(uint32_t unit) {
     return;
   }
   if (!U.kp[0]) { dt_go(V_TUNE, 0); return; }      // nothing typed: back unchanged
+#ifdef DT_LITEVNA
+  // This unit begins at 50 kHz. Anything lower would be measured at 50 kHz and shown as the frequency typed.
+  if (f && f < FREQUENCY_MIN) { U.kp_err = "Too low: 50 kHz or more"; U.dirty = true; return; }
+#endif
   if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
 #ifdef DT_V2
     U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : "Too high for this unit";
