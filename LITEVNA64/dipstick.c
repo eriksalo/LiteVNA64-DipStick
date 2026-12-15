@@ -679,7 +679,8 @@ static void start(void) {
 #ifdef LV_ERASE_ONLY
   // The "eraser" file (sh compile.sh eraser): clears the whole saved-data area, 0x08050000 to 0x0807FFFF,
   // and stops. For going back to the stock firmware, which did not start on one unit with DipStick's
-  // data left there. It does the same as the console's `erase`, without needing the console.
+  // data left there. It needs no console, and clears more than the console's `erase` (dipstick_erase_all,
+  // below): all 96 sectors of the area, the Antenna Guide's part and the unused parts with it.
   centred(190, "Erasing saved data...", C_ACCENT, 2);
   int erased = lv_flash_erase(LV_FLASH_BASE, LV_FLASH_END - LV_FLASH_BASE);
   lv_fill(0, 0, LV_W, LV_H, C_BG);
@@ -744,5 +745,14 @@ void dipstick_screenshot(void) {
   lv_capture(0);
 }
 
-// The console's `erase`: everything DipStick keeps in flash (before going back to another firmware)
-void dipstick_erase_all(void) { lv_flash_erase(LV_FLASH_BASE, STORE_SIZE); }
+// The console's `erase`: everything DipStick keeps in flash (before going back to another firmware),
+// and the part of the area set aside for the Antenna Guide (board.h), so that nothing of either is
+// left. 66 sectors: about 3 s, with USB and the watchdog served after each (lv_flash_erase).
+// 1: all of it reads back erased. 0: an erase failed. -1: not begun, because the jog is held.
+_Static_assert(LV_FLASH_BASE + STORE_SIZE <= LV_GUIDE_BASE, "the guide's area lies above DipStick's own saved data");
+int dipstick_erase_all(void) {
+  if (lv_keys()) return -1;                 // a fault now would restart the chip with the jog held
+  int own = lv_flash_erase(LV_FLASH_BASE, STORE_SIZE);
+  int guide = lv_flash_erase(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE);
+  return own && guide;
+}

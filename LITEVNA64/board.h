@@ -20,6 +20,24 @@
 #define LV_FLASH_END    0x08080000u
 #define LV_FLASH_SECTOR 0x800u
 
+/* Set aside in that area for the Antenna Guide (doc/antenna-guide-plan.md, D2
+ * and D9): two calibration banks of 20 sectors each, then four state sectors.
+ * Nothing writes there yet. The console's `erase` and the eraser file clear it
+ * with the rest, so that a unit cleared by either has nothing left in it. */
+#define LV_GUIDE_BANK_SIZE  (20u * LV_FLASH_SECTOR)
+#define LV_GUIDE_BANK_A     0x08060000u
+#define LV_GUIDE_BANK_B     0x0806A000u
+#define LV_GUIDE_STATE      0x08074000u
+#define LV_GUIDE_STATE_SIZE (4u * LV_FLASH_SECTOR)
+#define LV_GUIDE_BASE       LV_GUIDE_BANK_A
+#define LV_GUIDE_END        (LV_GUIDE_STATE + LV_GUIDE_STATE_SIZE)     /* 0x08076000 */
+_Static_assert(LV_GUIDE_BASE >= LV_FLASH_BASE && LV_GUIDE_END <= LV_FLASH_END, "the guide's area lies inside the saved-data area");
+_Static_assert(LV_GUIDE_BANK_A % LV_FLASH_SECTOR == 0 && LV_GUIDE_BANK_B % LV_FLASH_SECTOR == 0 &&
+               LV_GUIDE_STATE % LV_FLASH_SECTOR == 0 && LV_GUIDE_END % LV_FLASH_SECTOR == 0, "the guide's banks and state begin and end on a sector");
+_Static_assert(LV_GUIDE_BANK_A + LV_GUIDE_BANK_SIZE == LV_GUIDE_BANK_B && LV_GUIDE_BANK_B + LV_GUIDE_BANK_SIZE == LV_GUIDE_STATE,
+               "bank A, bank B and the state sectors follow one another with nothing between or shared");
+_Static_assert(LV_GUIDE_END - LV_GUIDE_BASE == 90112u, "the guide's area is the plan's 44 sectors");
+
 #define LV_NO_CLOCK 1                  /* lv_init: the 24 MHz reference did not start */
 #define LV_NO_SYNTH 2                  /* lv_init: the low-band signal source does not answer */
 int  lv_init(void);
@@ -55,4 +73,4 @@ void lv_bootloader(void);              /* restart in Zeenko's bootloader, ready 
 /* dipstick.c */
 void dipstick_poll(void);              /* one turn of DipStick: draw, sweep, read the inputs */
 void dipstick_screenshot(void);
-void dipstick_erase_all(void);
+int  dipstick_erase_all(void);         /* 1 = all erased, 0 = an erase failed, -1 = not begun: the jog is held */

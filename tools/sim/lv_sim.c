@@ -175,6 +175,8 @@ static struct {
   int flash_bad, flash_calls, flash_fail, flash_cut;
   long flash_sectors, flash_words;
   uint32_t flash_lo, flash_hi;            // lowest and highest address changed
+  uint8_t flash_erased[(LV_FLASH_END - LV_FLASH_BASE) / LV_FLASH_SECTOR];    // sector by sector: erased by the firmware,
+  uint8_t flash_written[(LV_FLASH_END - LV_FLASH_BASE) / LV_FLASH_SECTOR];   // and written to by it, at any time in the run
   char flash_bad_s[80];
   // the rest of the board
   int vbat_mv, bootloader;
@@ -584,6 +586,7 @@ int lv_flash_erase(uint32_t addr, uint32_t len)
   memset(SIM_FLASH + (addr - LV_FLASH_BASE), 0xFF, (size_t)sectors * LV_FLASH_SECTOR);
   sim_flash_writable(0);
   sim_flash_touched(addr, sectors * LV_FLASH_SECTOR);
+  for (uint32_t s = 0; s < sectors; s++) sim.flash_erased[(addr - LV_FLASH_BASE) / LV_FLASH_SECTOR + s] = 1;
   sim.flash_sectors += sectors;
   if (cut) sim_halt(HALT_POWER_CUT);
   sim_tick((uint64_t)sectors * US_ERASE);
@@ -608,6 +611,7 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
   }
   sim_flash_writable(0);
   sim_flash_touched(addr, i);
+  for (uint32_t k = 0; k < i; k += 2) sim.flash_written[(addr + k - LV_FLASH_BASE) / LV_FLASH_SECTOR] = 1;
   sim.flash_words += i / 2;
   if (cut) sim_halt(HALT_POWER_CUT);
   sim_tick((uint64_t)(i / 2) * US_PROGRAM);
@@ -2027,6 +2031,8 @@ static void t_start_faults(void)
   sim.usb_busy_from = sim.usb_busy_until = 0;
 }
 
+// The console's `erase`, run by the script itself between two turns of the main loop
+static int console_erase(void) { sim.read_skip = 1; return dipstick_erase_all(); }
 
 static void t_flash(void)
 {
@@ -2089,8 +2095,48 @@ static void t_flash(void)
   dipstick_screenshot();
   expect("capture redraws the whole screen once with the copy switched on, and off again after",
          sim.capture_px == (long)LV_W * LV_H && !sim.capture && golden_hash(sim.fb, sizeof sim.fb) == before);
-  dipstick_erase_all();
-  expect("erase clears settings, results and all five calibrations", flash_blank(LV_FLASH_BASE, STORE_SIZE) && sim.flash_bad == 0);
+  // The console's `erase` clears DipStick's own 44 KB and the 88 KB set aside for the Antenna Guide
+  // (board.h), and nothing else. Nothing writes to the guide's part yet, so it is filled here
+  // behind the firmware's back, with the rest of the area above DipStick's own.
+  const uint32_t own_end = LV_FLASH_BASE + STORE_SIZE;
+  expect("the Antenna Guide's part: bank A at 0x08060000, bank B at 0x0806A000, state from 0x08074000 to 0x08075FFF",
+         LV_GUIDE_BANK_A == 0x08060000u && LV_GUIDE_BANK_B == 0x0806A000u && LV_GUIDE_BANK_SIZE == 0xA000u &&
+         LV_GUIDE_STATE == 0x08074000u && LV_GUIDE_END == 0x08076000u && LV_GUIDE_BASE == LV_GUIDE_BANK_A);
+  sim_flash_writable(1);
+  memset(SIM_FLASH + STORE_SIZE, 0xA5, LV_FLASH_END - own_end);
+  sim_flash_writable(0);
+  uint64_t held = golden_hash(SIM_FLASH, SIM_FLASH_SIZE);
+  long sectors = sim.flash_sectors, calls = sim.flash_calls;
+  // Not with the jog held: a fault in the middle of it would restart the chip into its ROM loader
+  sim.keys = LV_KEY_LEFT;
+  int done = console_erase();
+  expect("erase with the jog held to the left: refused, and nothing in flash is touched",
+         done == -1 && sim.flash_calls == calls && golden_hash(SIM_FLASH, SIM_FLASH_SIZE) == held);
+  sim.keys = LV_KEY_RIGHT;
+  done = console_erase();
+  expect("the same with it held to the right", done == -1 && sim.flash_calls == calls && golden_hash(SIM_FLASH, SIM_FLASH_SIZE) == held);
+  sim.keys = 0;
+  // A chip that refuses the first of the two erases
+  sim.flash_fail = 1;
+  done = console_erase();
+  expect("erase with the chip refusing to clear DipStick's own part: it reports the failure, and still clears the guide's part",
+         done == 0 && !flash_blank(LV_FLASH_BASE, STORE_SIZE) && flash_blank(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE));
+  sim_flash_writable(1);
+  memset(SIM_FLASH + STORE_SIZE, 0xA5, LV_FLASH_END - own_end);
+  sim_flash_writable(0);
+  sectors = sim.flash_sectors;
+  uint64_t t0 = sim.us;
+  done = console_erase();
+  note("erase took %.2f s here, at 0.04 s a sector (not timed on a unit)", (sim.us - t0) / 1e6);
+  expect("erase clears settings, results and all five calibrations", done == 1 && flash_blank(LV_FLASH_BASE, STORE_SIZE) && sim.flash_bad == 0);
+  expect("and both of the guide's calibration banks and its state sectors: 66 sectors in all", sim.flash_sectors - sectors == 66 &&
+         flash_blank(LV_GUIDE_BANK_A, LV_GUIDE_BANK_SIZE) && flash_blank(LV_GUIDE_BANK_B, LV_GUIDE_BANK_SIZE) && flash_blank(LV_GUIDE_STATE, LV_GUIDE_STATE_SIZE));
+  int kept = 1;
+  for (uint32_t a = own_end; a < LV_FLASH_END; a++) if ((a < LV_GUIDE_BASE || a >= LV_GUIDE_END) && SIM_FLASH[a - LV_FLASH_BASE] != 0xA5) kept = 0;
+  expect("what lies between the two (0x0805B000 to 0x0805FFFF) and above them (from 0x08076000) is left as it was", kept);
+  sim_flash_writable(1);
+  memset(SIM_FLASH + STORE_SIZE, 0xFF, LV_FLASH_END - own_end);     // and that is put back as the script found it
+  sim_flash_writable(0);
   expect("until the next start the unit carries on with what it has in memory", U.view == V_CHECK && dt_cal_ok());
   off_on();
   expect("after off and on it is a new unit again: main menu, Calibrate, START HERE", U.view == V_MENU && U.sel == M_CAL && says("START HERE") && dt_band < 0);
@@ -3257,6 +3303,60 @@ static void t_jog_turned(void)
     }
 }
 
+// The eraser file (sh compile.sh eraser) is these same sources built with LV_ERASE_ONLY. check_lv.sh
+// builds the simulator a second time with that flag, and main() then runs this in place of the script.
+static void t_eraser(void)
+{
+  static const char *const said[2][4] = {
+    {"Saved data erased", "Now send a firmware file.", "Switch off, then on with the jog pressed in,", "and send the file with lv_flash.py."},
+    {"ERASE FAILED", "Nothing more was done.", "Switch off, then on with the jog pressed in,", "and send the file with lv_flash.py."},
+  };
+  char b[240];
+  printf("The eraser file\n");
+  for (int refused = 0; refused < 2; refused++) {
+    // Every cell of the area holds something: DipStick's own part, the Antenna Guide's, and the rest
+    sim_flash_writable(1);
+    memset(SIM_FLASH, 0xA5, SIM_FLASH_SIZE);
+    sim_flash_writable(0);
+    memset(sim.flash_erased, 0, sizeof sim.flash_erased);
+    long sectors = sim.flash_sectors;
+    power_on();
+    sim.flash_fail = refused;
+    poll();
+    int all = 1, lines = sim.n_lvt == 4;
+    for (unsigned s = 0; s < sizeof sim.flash_erased; s++) all &= sim.flash_erased[s];
+    for (int i = 0; i < 4; i++) lines = lines && !strcmp(sim.lvt[i], said[refused][i]);
+    if (!refused) {
+      snprintf(b, sizeof b, "switched on, it erases the whole saved-data area, 0x08050000 to 0x0807FFFF: all 96 sectors. Its last screen is up %.2f s "
+               "after switch-on here (0.04 s a sector, not timed on a unit)", sim.us / 1e6);
+      expect(b, all && sim.flash_sectors - sectors == 96 && flash_blank(LV_FLASH_BASE, SIM_FLASH_SIZE));
+      expect("with it DipStick's own 44 KB and the Antenna Guide's two banks and state sectors",
+             flash_blank(LV_FLASH_BASE, STORE_SIZE) && flash_blank(LV_GUIDE_BANK_A, LV_GUIDE_BANK_SIZE) &&
+             flash_blank(LV_GUIDE_BANK_B, LV_GUIDE_BANK_SIZE) && flash_blank(LV_GUIDE_STATE, LV_GUIDE_STATE_SIZE));
+      expect("and it says so: Saved data erased, and how to send the next file", lines);
+    } else {
+      expect("with a chip that refuses to erase, nothing is cleared", !all && sim.flash_sectors == sectors && !flash_blank(LV_FLASH_BASE, LV_FLASH_SECTOR));
+      expect("and it says so: ERASE FAILED. Nothing more was done.", lines);
+    }
+    expect("all of that is on the panel, and no flash rule was broken", sim.lcd_bad == 0 && sim.flash_bad == 0);
+    save_picture(refused ? "eraser_failed" : "eraser_done", sim.fb);
+    // It then stops
+    uint64_t pic = golden_hash(sim.fb, sizeof sim.fb), held = golden_hash(SIM_FLASH, SIM_FLASH_SIZE);
+    long calls = sim.flash_calls, caps = sim.captures;
+    jog_at(T_GAP, LV_KEY_RIGHT, T_HOLD); touch_at(2000, 160, 240, T_TAP); jog_at(3000, LV_KEY_LEFT, 4000); run();
+    expect("after that it does nothing more: jog and touch change nothing, nothing is measured, flash is left alone, nothing restarts",
+           !U.active && golden_hash(sim.fb, sizeof sim.fb) == pic && golden_hash(SIM_FLASH, SIM_FLASH_SIZE) == held &&
+           sim.flash_calls == calls && sim.captures == caps && sim.bootloader == 0 && sim.powered);
+  }
+  // The console's `erase` is in the eraser file too
+  sim_flash_writable(1);
+  memset(SIM_FLASH, 0xA5, SIM_FLASH_SIZE);
+  sim_flash_writable(0);
+  int done = dipstick_erase_all();
+  expect("the console's erase, sent to the eraser file, clears DipStick's part and the guide's as it does in the firmware",
+         done == 1 && flash_blank(LV_FLASH_BASE, STORE_SIZE) && flash_blank(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE) && sim.flash_bad == 0);
+}
+
 //------------------------------------------------------------------------------
 // Made-up presses (--fuzz N). The sections above try the cases someone thought
 // of. This makes up N sequences of jog levels, and then N more with taps and
@@ -3451,6 +3551,11 @@ int main(int argc, char **argv)
   }
   mkdir("out_lv", 0777);
 
+#ifdef LV_ERASE_ONLY
+  t_eraser();
+  printf("\n%s: %d failure(s)\n", sim.fails ? "FAILED" : "ALL PASSED", sim.fails);
+  return sim.fails != 0;
+#endif
   if (sim.fuzz) {
     t_first_start();
     t_calibrate_hf();                                 // a unit with one calibration saved
@@ -3514,7 +3619,14 @@ int main(int argc, char **argv)
   expect("nor in Antenna Check", sim.unread[1][V_CHECK] > 0 && sim.unread[1][V_CHECK] <= 400 * MS);
   if (sim.flash_bad) printf("       first: %s\n", sim.flash_bad_s);
   expect("the firmware never broke a flash rule", sim.flash_bad == 0);
-  expect("and never wrote outside its own 44 KB at the start of the area", sim.flash_hi <= LV_FLASH_BASE + STORE_SIZE);
+  int wrote_out = 0, erased_out = 0;
+  for (uint32_t s = 0; s < sizeof sim.flash_written; s++) {
+    uint32_t a = LV_FLASH_BASE + s * LV_FLASH_SECTOR;
+    if (sim.flash_written[s] && a >= LV_FLASH_BASE + STORE_SIZE) wrote_out++;
+    if (sim.flash_erased[s] && a >= LV_FLASH_BASE + STORE_SIZE && (a < LV_GUIDE_BASE || a >= LV_GUIDE_END)) erased_out++;
+  }
+  expect("and never wrote outside its own 44 KB at the start of the area", wrote_out == 0);
+  expect("nor erased anything but those 44 KB and the 88 KB set aside for the Antenna Guide", erased_out == 0);
   // Rule 1 of the plan's section 3, over every press of every section: sim_watch() looks each time the
   // firmware asks the board for anything
   printf("       %d times the unit did something that only an action does; the LET GO cue came up %d times\n", sim.acted_n, sim.cue_n);

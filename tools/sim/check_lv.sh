@@ -4,10 +4,11 @@
 # and the three dt_sim builds (H4, V2_2, F_V2), all with the address and
 # undefined-behaviour sanitizers, as CI does. The LiteVNA script runs twice,
 # the second time with a few presses added to one section, to show that its
-# sections do not depend on one another. Then 40,000 made-up sequences of
-# presses and taps are held to the rules of holding the jog, in a build
-# without the sanitizers (with them that would take minutes), and 2,000
-# others in the build with them. Linux or WSL with gcc. From anywhere:
+# sections do not depend on one another, and the eraser file has a short run of
+# its own. Then 40,000 made-up sequences of presses and taps are held to the
+# rules of holding the jog, in a build without the sanitizers (with them that
+# would take minutes), and 2,000 others in the build with them. Linux or WSL
+# with gcc. From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
@@ -85,6 +86,11 @@ if grep -a -q "ALL PASSED" out_lv/log/lv_sim.log 2> /dev/null && grep -a -q "ALL
     diff <(later lv_sim) <(later lv_sim_disturbed) | cut -c1-300 | head -n 20
   fi
 fi
+
+# The eraser file (compile.sh eraser) is the same sources with one flag more: its own short run
+# shellcheck disable=SC2086
+build "LiteVNA 64 eraser" lv_sim_eraser $LV_FLAGS -DLV_ERASE_ONLY $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+run "LiteVNA 64 eraser" lv_sim_eraser
 
 # Made-up presses (lv_sim.c, t_fuzz): 20,000 sequences of jog levels and 20,000 with taps among
 # them, from fixed seeds, in a build of the same sources without the sanitizers; then 1,000 of each

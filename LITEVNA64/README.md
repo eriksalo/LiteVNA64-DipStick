@@ -158,8 +158,12 @@ whose build id and contents disagree is unknown. It sends the eraser only
 with `--allow-eraser`, and a stock firmware file only with `--allow-unknown`.
 
 DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
-uses for the same purpose. Where the stock firmware keeps its own settings
-is outside that area and DipStick never writes there.
+uses for the same purpose (0x08050000 to 0x0807FFFF). In the same area,
+0x08060000 to 0x08075FFF is set aside for the Antenna Guide
+(`doc/antenna-guide-plan.md`); nothing writes there yet. The console's
+`erase` clears both. The eraser file clears the whole area. Where the stock
+firmware keeps its own settings is outside that area and DipStick never
+writes there.
 
 ### If something goes wrong
 
@@ -187,8 +191,12 @@ A serial port (it reports itself as AetherVNA's, since that code is unchanged).
 `help` lists the commands: `version` (the version and the exact build, as
 under *Building*), `capture` (the screen as text, in the
 format AetherVNA's `host/screenshot.py` turns into a PNG), `erase`,
-`bootloader`, `reset`. AetherVNA's measurement commands are not here: for
-those, run AetherVNA itself.
+`bootloader`, `reset`. `erase` clears everything DipStick has saved and the
+area set aside for the Antenna Guide: 66 sectors, about 3 s (worked out, not
+timed on a unit), after which it answers `erased`; with the jog held it does
+nothing and says so, as `bootloader` and `reset` do. While it erases, the
+picture stands still and jog and touch are not read. AetherVNA's measurement
+commands are not here: for those, run AetherVNA itself.
 
 ## Building
 
@@ -283,8 +291,8 @@ unit, so at the first flash of a V0.2 file check these too:
     unit does not restart.
 13. With Settings > Screen turned, the power-on screen is turned too.
 
-The jog's hold and the words that go with it are new after that, and have
-likewise run only in the simulator:
+The jog's hold, the wider erase and the words that go with them are new
+after that, and have likewise run only in the simulator:
 
 14. On the main menu, hold the jog right. After a good half second the keys
     along the bottom turn into one bar that says LET GO, in the colour of
@@ -322,6 +330,11 @@ likewise run only in the simulator:
     GO and of letting go, and all of the page is above the BACK key. In
     Antenna Check the row reads MODE (TAP OR HOLD RIGHT), clear of its value
     in every mode.
+20. From a computer whose console opens: `erase`. The picture stands still
+    for about three seconds, with no sweep and with jog and touch not read,
+    and then carries on; the console answers `erased` after that (note how
+    long it took). The unit does not restart. After off and on it starts as
+    new. Sent with the jog held, it answers with an error and clears nothing.
 
 Do not try switching on with the jog held to one side: on this board that
 starts the ROM loader, not DipStick (blank screen; switch off, unplug USB
