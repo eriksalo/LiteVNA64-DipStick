@@ -532,6 +532,9 @@ void lv_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
 void __real_dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s);
 void __real_dt_gfx_begin(dt_color_t background);
 void __wrap_dt_gfx_begin(dt_color_t background) { sim.n_txt = sim.txt_bad = 0; __real_dt_gfx_begin(background); }
+#ifdef DT_GUIDE
+static const dt_font_t *sim_txt_font[SIM_TEXTS];      // the font of each text kept, for the guide's text checks (lv_sim_guide.c)
+#endif
 void __wrap_dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s)
 {
   if (s && *s && sim.n_txt < SIM_TEXTS) {
@@ -541,6 +544,9 @@ void __wrap_dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, c
     if (bad && !sim.txt_bad++) snprintf(sim.txt_bad_s, sizeof sim.txt_bad_s, "%s", s);
     sim.txt[sim.n_txt].x = (int16_t)left; sim.txt[sim.n_txt].y = (int16_t)y;
     sim.txt[sim.n_txt].w = (int16_t)w; sim.txt[sim.n_txt].h = f->height;
+#ifdef DT_GUIDE
+    sim_txt_font[sim.n_txt] = f;
+#endif
     snprintf(sim.txt[sim.n_txt++].s, SIM_TEXT_LEN, "%s", s);
   }
   __real_dt_text(x, y, f, c, align, s);
@@ -676,8 +682,24 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
 #include "../../LITEVNA64/dipstick.c"
 
 static int sim_view(void) { return U.active ? (int)U.view : -1; }
+#ifdef DT_GUIDE
+// The notes of the Antenna Guide's script (lv_sim_guide.c): kept through a switch-off, as `sim` is
+static struct {
+  FILE *list;                               // out_lv/guide_sheets.txt
+  long figures;                             // made-up presses: times the guide was found on a screen with a measured figure
+  uint8_t fz_seen[GD_STEPS];                // ... and the guide's screens they came to
+  int holds, scenes, heads;
+  int worst[3];
+  char worst_at[3][48];
+  struct { char id[40], text[40]; int in_doc; } head[96];
+} gk;
+#endif
 static const char *const view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS",
-                                        "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV"};
+                                        "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV",
+#ifdef DT_GUIDE
+                                        "GUIDE",
+#endif
+                                        };
 
 // Everything that only an action changes: the screen DipStick is on and what is chosen on it, a
 // step of a calibration, the band, its mode and target, the range swept, a setting, a call to
@@ -698,6 +720,12 @@ static void sim_acted_now(uint32_t a[SIM_ACTED])
   if (n != SIM_ACTED_FLASH) { printf("FAILED: SIM_ACTED_FLASH is not where the calls to flash are\n"); exit(2); }
   a[n++] = (uint32_t)sim.flash_calls; a[n++] = (uint32_t)sim.avg; a[n++] = (uint32_t)sim.rot_alt; a[n++] = (uint32_t)sim.backlight;
   a[n++] = (uint32_t)sim.bootloader;
+#ifdef DT_GUIDE
+  // The Antenna Guide: its step, what is chosen on it, and what a row or a key of it sets
+  a[n++] = (uint32_t)golden_hash(&G, __builtin_offsetof(__typeof__(G), d));
+  if (sim.fuzz && ((gd_steps[G.step].flags & GD_F_DATA) || G.d.have || G.cal)) gk.figures++;
+  if (sim.fuzz && U.active && U.view == V_GUIDE) gk.fz_seen[G.step] = 1;
+#endif
   if (n > SIM_ACTED) { printf("FAILED: SIM_ACTED is too small\n"); exit(2); }
 }
 // Called as the firmware asks the board for anything, before that is done: has it acted since it
@@ -798,6 +826,9 @@ static void sim_statics(int put_back)
   volatile uint8_t *mem = (volatile uint8_t *)__data_start;
   const struct { const char *at; size_t n; } keep[] = {
     {(const char *)&sim, sizeof sim}, {(const char *)golden_got, sizeof golden_got}, {(const char *)&golden_n, sizeof golden_n},
+#ifdef DT_GUIDE
+    {(const char *)&gk, sizeof gk},
+#endif
   };
   if (!put_back) {
     volatile uint8_t *copy = malloc(n);
@@ -923,7 +954,25 @@ static void jog_then(uint64_t us, int keys)
 {
   if (sim.n_then < 4) { sim.then[sim.n_then].dt = us; sim.then[sim.n_then++].keys = keys; }
 }
-static void tap_for(int x, int y, int ms) { press_when_read(EV_TOUCH, x, y, ms, 3, "tap"); }
+#ifdef DT_GUIDE
+// A person reads a new screen of the Antenna Guide before tapping it, and the guide takes no tap
+// until its screen has been on the panel for GD_QUIET_MS (gd_touch): the script's taps wait that
+// out. The taps that come sooner on purpose are made with touch_at() (lv_sim_guide.c).
+static void guide_read(void)
+{
+  if (!U.active || U.view != V_GUIDE) return;
+  if (G.fresh) idle(1);
+  uint64_t ready = ((uint64_t)G.drawn + GD_QUIET_MS + 50) * MS;
+  if (sim.us < ready) run_until(ready);
+}
+#endif
+static void tap_for(int x, int y, int ms)
+{
+#ifdef DT_GUIDE
+  guide_read();
+#endif
+  press_when_read(EV_TOUCH, x, y, ms, 3, "tap");
+}
 static void click_right(void) { press(LV_KEY_RIGHT, T_CLICK); }
 static void click_left(void)  { press(LV_KEY_LEFT, T_CLICK); }
 static void hold_right(void)  { press(LV_KEY_RIGHT, T_HOLD); }      // held until LET GO shows, then let go: select
@@ -4203,6 +4252,10 @@ static void t_fuzz(long n, uint32_t seed, int taps)
          "and they began on ten or more different screens", n < 2000 || (sim.cue_n - cues0 >= n / 2 && sim.hold_acts - hold_acts0 >= n / 4 && screens >= 10));
 }
 
+#ifdef DT_GUIDE
+#include "lv_sim_guide.c"                 // the Antenna Guide's own script: t_guide()
+#endif
+
 int main(int argc, char **argv)
 {
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -4230,6 +4283,11 @@ int main(int argc, char **argv)
   sim.fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", sim.fails ? "FAILED" : "ALL PASSED", sim.fails);
   return sim.fails != 0;
+#endif
+#ifdef DT_GUIDE
+  // A build with the Antenna Guide has another main menu and another row highlighted at
+  // switch-on, which the numbered sections below do not expect: it runs the guide's script
+  return t_guide(argc, argv);
 #endif
   if (sim.fuzz) {
     t_first_start();

@@ -8,7 +8,9 @@
 # its own, with its two screens compared too. Then 40,000 made-up sequences of
 # presses and taps are held to the rules of holding the jog, in a build without
 # the sanitizers (with them that would take minutes), and 2,000 others in the
-# build with them. Linux or WSL with gcc. From anywhere:
+# build with them. The same sources with the Antenna Guide in them (GUIDE=1 of
+# compile.sh) have a script of their own, lv_sim_guide.c, with its own recorded
+# screens, and their own made-up presses. Linux or WSL with gcc. From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
@@ -21,7 +23,11 @@
 #
 # After a change that is meant to change a screen: look at the pictures in
 # out_lv/, then record them with   ./lv_sim --update lv_golden.txt
-# (the eraser's two:   ./lv_sim_eraser --update lv_eraser_golden.txt)
+# (the eraser's two:   ./lv_sim_eraser --update lv_eraser_golden.txt
+#  the Antenna Guide's: ./lv_sim_guide --update lv_guide_golden.txt, and
+#  python lv_sheets.py lays them out as contact sheets in out_lv/sheets/)
+# Needs python3 too, for the check of the contact sheets' list: without it
+# this script fails.
 set -u
 cd "$(dirname "$0")" || { echo FAIL; exit 1; }
 export ASAN_OPTIONS=detect_leaks=0
@@ -69,7 +75,7 @@ run() {
 }
 
 mkdir -p out out_lv/log || { echo FAIL; exit 1; }
-rm -f out_lv/*.ppm out_lv/log/*.log
+rm -f out_lv/*.ppm out_lv/log/*.log out_lv/guide_sheets.txt
 
 # shellcheck disable=SC2086
 build "LiteVNA 64" lv_sim $LV_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
@@ -111,6 +117,39 @@ LOG=lv_sim_fuzz
 run "LiteVNA 64, 40000 made-up sequences of presses" lv_sim_fast --fuzz 20000
 LOG=lv_sim_fuzz_sanitized
 run "LiteVNA 64, 2000 more with the sanitizers" lv_sim --fuzz 1000 --salt 1
+LOG=
+LIMIT=$PLAIN_LIMIT
+
+# The Antenna Guide (compile.sh GUIDE=1, the default). lv_sim above is the build without it
+# (GUIDE=0): its screens must stay as recorded. With the guide the main menu has a row more and
+# another row highlighted at switch-on, so that build runs the guide's own script, lv_sim_guide.c.
+# DT_GUIDE_TEST adds the one test entry that puts a made-up measurement into the guide; the firmware
+# is never built with it. The script also compares LITEVNA64/doc/guide-headlines.md with the guide.
+GUIDE_FLAGS="-DDT_GUIDE -DGOLDEN_MAX=320"
+# shellcheck disable=SC2086
+build "LiteVNA 64 with the Antenna Guide" lv_sim_guide $LV_FLAGS $GUIDE_FLAGS -DDT_GUIDE_TEST $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+run "LiteVNA 64 with the Antenna Guide" lv_sim_guide --check lv_guide_golden.txt
+# The list that run wrote for the contact sheets (lv_sheets.py): all six sheets, every screen saved.
+# A check that cannot run has not passed: no python3 here is a failure.
+if ! command -v python3 > /dev/null 2>&1; then
+  bad "Antenna Guide: no python3 here, so the list for the contact sheets cannot be checked"
+elif python3 lv_sheets.py --dry-run > out_lv/log/lv_sheets.log 2>&1; then
+  echo "ok   Antenna Guide, the list for the contact sheets: $(tail -n 1 out_lv/log/lv_sheets.log)"
+else
+  bad "Antenna Guide: the list for the contact sheets is not whole (all of it: tools/sim/out_lv/log/lv_sheets.log)"
+  tail -n 5 out_lv/log/lv_sheets.log
+fi
+# Made-up presses in the guide as the firmware has it, without the test entry: 10,000 sequences of
+# jog levels and 10,000 with taps, then 500 of each from other seeds with the sanitizers
+SAN="-O2 -w"
+# shellcheck disable=SC2086
+build "LiteVNA 64 with the Antenna Guide, without the sanitizers" lv_sim_guide_fast $LV_FLAGS $GUIDE_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+SAN=$SAN_ON
+LIMIT=$FUZZ_LIMIT
+LOG=lv_sim_guide_fuzz
+run "LiteVNA 64 with the Antenna Guide, 20000 made-up sequences of presses" lv_sim_guide_fast --fuzz 10000
+LOG=lv_sim_guide_fuzz_sanitized
+run "LiteVNA 64 with the Antenna Guide, 1000 more with the sanitizers" lv_sim_guide --fuzz 500 --salt 1
 LOG=
 LIMIT=$PLAIN_LIMIT
 

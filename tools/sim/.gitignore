@@ -11,6 +11,10 @@ storage_test_h4
 lv_sim
 lv_sim_eraser
 lv_sim_fast
+lv_sim_guide
+lv_sim_guide_fast
 out_lv/
 dt_sim_v2
 dt_sim_fv2
+# (the repository ignores *.py; this one is a source)
+!lv_sheets.py
