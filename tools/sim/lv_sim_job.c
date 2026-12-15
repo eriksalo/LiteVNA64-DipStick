@@ -1,12 +1,14 @@
 /*
  * The Antenna Guide's measurement job in the LiteVNA 64 simulator. Part of
  * lv_sim.c (included there after lv_sim_guide.c, in a build with DT_GUIDE and
- * -DGUIDE_MEASURES=1). The firmware is built with GUIDE_MEASURES 0 and
- * measures nothing: what is here runs the job of LITEVNA64/guide_port.c on
- * the stand-in board, and nowhere else.
+ * -DGUIDE_MEASURES=1, as the firmware has it): the jobs of
+ * LITEVNA64/guide_port.c on the stand-in board.
  *
- * The script starts the one measurement that is built, the survey on the raw
- * signal, by the jog and by a tap, and stops it in every way there is; it
+ * Most sections start with a calibration of the model's own in flash
+ * (j_give_cal). They start the survey by the jog and by a tap, and stop it in
+ * every way there is; sections 84 and on make calibrations through the
+ * screens, and follow surveys of known antennas to what the guide says of
+ * them. The script
  * holds the job to the rules of the plan's section 3 (lv_sim.c,
  * sim_guide_rules, and the claims of the last section here), cuts the power
  * in every call to flash of the marker's write, and stops the unit inside
@@ -50,7 +52,7 @@ static int j_pick(const char *label)
 // From the guide's first screen to "Screw it on PORT 1"
 static int j_walk_in(void)
 {
-  return j_pick("What is this antenna") && j_pick("I have the three parts") && j_pick("PIN, loose nut") && j_pick("Stick in a plastic cover") && j_on("I3");
+  return j_pick("What is this antenna") && (!j_on("I0") || j_pick("I have the three parts")) && j_pick("PIN, loose nut") && j_pick("Stick in a plastic cover") && j_on("I3");
 }
 // From the main menu, as it is at switch-on, to there
 static int j_walk(void)
@@ -77,14 +79,57 @@ static int j_over(void)      { return gp.phase == GP_IDLE; }          // ended, 
 static int j_ended(void)     { return !gp_running(); }                // ended: the screen may still follow
 static int j_off(void)       { return !sim.powered; }
 
-// What the raw survey draws for the model's signal at khz with no noise: how far it is down, in 0.01 dB
+// What the survey draws for what is on PORT 1 at khz with no noise: how far the reflection is down, in 0.01 dB
 static int j_model(uint32_t khz)
 {
-  double m = cabs(sim_raw_khz(khz));
-  m *= m;
-  int v = m > 1e-12 ? (int)(-1000.0 * log10(m)) : 12000;
-  return v < 0 ? 0 : v > 12000 ? 12000 : v;
+  double m = cabs(sim_port(khz * 1e3));
+  int v = m > 1e-6 ? (int)lround(-2000.0 * log10(m)) : GM_DOWN_MAX;
+  return v < GM_DOWN_MIN ? GM_DOWN_MIN : v > GM_DOWN_MAX ? GM_DOWN_MAX : v;
 }
+// How far the whole trace is from that, as a share of full reflection, in 0.0001
+static int j_trace_off(void)
+{
+  double worst = 0;
+  for (int i = 0; i < GP_GRID_POINTS; i++) {
+    double d = fabs(pow(10.0, -gp_trace[i] / 2000.0) - cabs(sim_port(gp_khz[i] * 1e3)));
+    if (d > worst) worst = d;
+  }
+  return (int)(worst * 1e4);
+}
+#define J_OFF 200     // what the model's noise comes to after the correction, at the most: 2 % of full reflection, above 5 GHz
+
+// A calibration of the guide's, made here from the model's signal without noise, in bank A as the
+// firmware writes one, and read as at switch-on
+static void j_give_cal(void)
+{
+  static const int part[3] = {DEV_OPEN, DEV_SHORT, DEV_LOAD};
+  int dev = sim.dev;
+  uint32_t bank = LV_GUIDE_BANK_A;
+  sim_flash_writable(1);
+  memset(SIM_FLASH + (bank - LV_FLASH_BASE), 0xFF, LV_GUIDE_STATE - bank);          // (both banks)
+  for (int k = 0; k < 3; k++) {
+    sim.dev = part[k];
+    for (int i = 0; i < GP_GRID_POINTS; i++) {
+      double complex r = sim_raw_khz(gp_khz[i]);
+      ((gm_c_t *)(uintptr_t)gp_std(bank, k))[i] = (gm_c_t){(float)creal(r), (float)cimag(r)};
+    }
+  }
+  sim.dev = DEV_NOTHING;
+  for (int i = 0; i < GP_DEC; i++) {
+    double complex r = sim_port(gp_khz[i * GP_STRIDE] * 1e3);
+    gm_q_of((gm_c_t){(float)creal(r), (float)cimag(r)}, (gm_q_t *)(uintptr_t)gp_empty(bank) + i);
+  }
+  sim.dev = dev;
+  gp_cal_rec_t d = {gp_cal_sum(bank), gp_grid_sum(), GP_GRID_POINTS, GP_STRIDE, 3950, 1430, {0}};
+  gp_head_t h = {GP_CAL_MAGIC, GP_CAL_VERSION, GUIDE_TABLE_REV, sizeof d, 1, 0};
+  h.sum = gp_sum(&h, (const uint8_t *)&d);
+  memcpy((void *)(uintptr_t)bank, &h, sizeof h);
+  memcpy((void *)(uintptr_t)(bank + sizeof h), &d, sizeof d);
+  sim_flash_writable(0);
+  if (sim.powered) gp_cal_load();
+}
+// The number of the calibration in use, 0: none
+static uint32_t j_seq(void) { return gp_cal.bank ? ((const gp_head_t *)(uintptr_t)gp_cal.bank)->seq : 0; }
 // The grid as the plan has it (D2, D3), made here in floating point from its description and not
 // with the firmware's whole numbers: 0.5 % steps to 3 GHz, 1 % above, the two ends, and a pair at
 // 0.01 % to either side of each of the seven frequencies at which the hardware changes something
@@ -124,7 +169,7 @@ static void j_rules(const char *where)
 }
 
 #ifdef DT_GUIDE_TEST
-static void j_section(const char *title, int saved) { section(title, saved); g_fixtures(); sim.gd_n_khz = 0; }
+static void j_section(const char *title, int saved) { section(title, saved); g_fixtures(); sim.gd_n_khz = 0; j_give_cal(); }
 // A screen of the job: every text of it checked as the guide's own script checks them, and saved
 static void j_shot(const char *name)
 {
@@ -154,13 +199,13 @@ static int j_count_shown(void)
 static void j_first(void)
 {
   char b[400];
-  j_section("70. The survey on the raw signal, begun by a hold of the jog", SAVED_ERASED);
+  j_section("70. The survey, begun by a hold of the jog, with a calibration in flash", SAVED_ERASED);
   antenna(915e6, 12, 70);
   expect_view(V_MENU, M_GUIDE);
   idle(3);
   long sweeps = sim.sweeps;
   expect("on the main menu the unit sweeps in the background, signal on", sim.rf_on && sim.sweeps > 0 && !gp.owns);
-  expect("the guide's part of flash is empty, and no marker was read from it", flash_blank(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE) && !gp_mark.have);
+  expect("the guide's part of flash holds a calibration and no marker", G.cal && gp_cal.bank == LV_GUIDE_BANK_A && flash_blank(LV_GUIDE_BANK_B, LV_GUIDE_END - LV_GUIDE_BANK_B) && !gp_mark.have);
   hold_right();
   j_expect_at("a hold on the first row opens the guide", "G0");
   sweeps = sim.sweeps;
@@ -168,8 +213,8 @@ static void j_first(void)
   j_for(1500);
   expect("in the guide the radio is the guide's: the signal went off as it opened, and nothing sweeps in the background",
          gp.owns && !sim.rf_on && sim.sweeps == sweeps && sim.readings + sim.gd_readings == readings && sim.avg == 0);
-  expect("the walk to Screw it on PORT 1: no calibration is asked for, as none can be made yet",
-         j_pick("What is this antenna") && j_pick("I have the three parts") && j_pick("PIN, loose nut") && j_pick("Stick in a plastic cover") && j_on("I3"));
+  expect("the walk to Screw it on PORT 1: no calibration is asked for, as there is one",
+         j_walk_in());
   expect("nothing was measured on the way", sim.readings + sim.gd_readings == readings && !sim.rf_on && !G.d.have);
 
   // MEASURE
@@ -215,8 +260,8 @@ static void j_first(void)
   t_ready = sim.us;
   j_expect_at("it ends on the graph", "I5");
   expect("which says READY, shows the whole trace, and no longer how to stop", says("READY") && !gd_busy() && shown(GD_LEGEND) == 1 && G.d.trace_n == 767 && G.d.trace == gp_trace);
-  expect("and that this is the raw reading, which nothing corrects yet", says("This is the raw reading, 100 MHz to 6 GHz: nothing corrects it yet.") && G.raw);
-  j_shot("J_I5_ready_raw");
+  expect("with the one dip numbered, at 915 MHz", !G.partial && G.d.n_dips == 1 && abs((int)G.d.dip[0].khz - 915000) < 5000);
+  j_shot("J_I5_ready");
   snprintf(b, sizeof b, "nominal times, from the model's 12.3 ms a capture and 0.31 s a redraw: %.2f s from MEASURE to the first reading, "
            "%.2f s from there to the signal off, %.2f s in all", (t_first - t_start) / 1e6, (sim.gd_rf_off_us - t_first) / 1e6, (t_ready - t_start) / 1e6);
   printf("       %s\n", b);
@@ -244,31 +289,32 @@ static void j_first(void)
     one[400]--; one[0] = 99999;
     expect("the check every job begins with says 767 for it, and refuses a table one point short, one point long, with one point 1 kHz off, and with another first point",
            whole == 767 && shorter == -1 && longer == -1 && off == -1 && gp_grid_check(one, GP_GRID_POINTS) == -1); }
-  int worst = 0, deep = 0;
-  for (int i = 0; i < 767; i++) {
-    int d = abs(gp_trace[i] - j_model(gp_khz[i]));
-    if (d > worst) worst = d;
-    if (gp_trace[i] > deep) deep = gp_trace[i];
-  }
-  snprintf(b, sizeof b, "every point of the trace is the model's raw signal at its frequency, in 0.01 dB down (furthest off: %d, noise and all; deepest point %d)", worst, deep);
-  expect(b, worst <= 60 && deep > 1500);
+  snprintf(b, sizeof b, "every point of the trace is what is on PORT 1 at its frequency (furthest off: %d of 10,000 of full reflection, noise and all)", j_trace_off());
+  expect(b, j_trace_off() <= J_OFF);
 
   // The marker
   int ref_min = 0xFFFF;
   for (int i = 0; i < 767; i++) { int r = (int)sim_ref_khz(gp_khz[i]); if (r < ref_min) ref_min = r; }
   expect("the marker was written: three calls to flash, all in the guide's first state sector",
          sim.flash_calls == calls + 3 && sim.gd_flash_calls == 3 && !sim.gd_flash_out && gp_rec_at(LV_GUIDE_STATE, GP_MARK_MAGIC, GP_MARK_VERSION, sizeof(gp_mark_t)) != NULL &&
-         flash_blank(LV_GUIDE_STATE + LV_FLASH_SECTOR, LV_GUIDE_END - LV_GUIDE_STATE - LV_FLASH_SECTOR) && flash_blank(LV_GUIDE_BASE, LV_GUIDE_STATE - LV_GUIDE_BASE));
+         flash_blank(LV_GUIDE_STATE + LV_FLASH_SECTOR, LV_GUIDE_END - LV_GUIDE_STATE - LV_FLASH_SECTOR) && gp_cal_at(LV_GUIDE_BANK_A) && flash_blank(LV_GUIDE_BANK_B, LV_GUIDE_BANK_SIZE));
   snprintf(b, sizeof b, "and read back: survey 1, 767 points, the battery %d mV, the temperature reading %d mV, the weakest reference %d (the model's: %d)",
            gp_mark.m.batt_mv, gp_mark.m.temp_mv, gp_mark.m.ref_min, ref_min);
   expect(b, gp_mark.have && gp_mark.m.surveys == 1 && gp_mark.m.points == 767 && gp_mark.m.batt_mv == sim.vbat_mv && gp_mark.m.temp_mv == 1430 && gp_mark.m.ref_min == ref_min);
   expect("and no point with a warning of the board's, and no reading tried again", !gp_mark.m.clipped && !gp_mark.m.low_ref && !gp_mark.m.lost && !gp_mark.m.retried);
 
-  // Nothing reads a raw trace yet
+  // What it comes to
   hold_right();
-  j_expect_at("the graph's own key leads nowhere yet", "X_not_yet");
-  hold_left();
-  j_expect_at("BACK from there", "I5");
+  j_expect_at("the graph's own key looks closer at the dip", "I5_closeup");
+  j_shot("J_I5_closeup");
+  hold_right();
+  j_expect_at("WHAT IS IT: its length could change the answer, so that is asked", "I6");
+  expect("About a hand long", j_pick("About a hand long"));
+  j_expect_at("and then", "I7");
+  expect("915 MHz", says("915 MHz") && G.d.family == GD_FAM_915 && G.d.conf != GD_CONF_NONE);
+  j_shot("J_I7_915");
+  hold_left(); hold_left();
+  j_expect_at("BACK twice", "I5");
   expect("with the trace still there", says("READY") && G.d.trace_n == 767 && !sim.rf_on);
   hold_left();
   j_expect_at("BACK from the graph", "I3");
@@ -303,7 +349,7 @@ static int j_again(void)
 {
   if (!sim.powered) off_on();
   if (U.view == V_MENU) return j_walk();
-  for (int n = 0; n < 2 && !j_on("I3") && sim.powered && U.view == V_GUIDE; n++) hold_left();
+  for (int n = 0; n < 6 && !j_on("I3") && sim.powered && U.view == V_GUIDE; n++) hold_left();
   return j_on("I3");
 }
 // The survey begun and left alone until `points` of it are on the trace
@@ -604,7 +650,7 @@ static void j_never_let_go(void)
     expect(b, j_by_itself(GD_STOP_DEADLINE) && sim.gd_readings == r && sim.flash_calls == calls);
     hold_left();
     j_expect_at("BACK is where it was begun", "I3");
-    expect("which no longer holds anything of it", !G.d.have && !G.raw);
+    expect("which no longer holds anything of it", !G.d.have && !G.partial);
   }
   // Pushed again and let go near the end of the 6 s: the jog must have read let go for 20 ms before they are up
   for (int late = 0; late < 2; late++) {
@@ -769,7 +815,7 @@ static void j_usb(void)
   expect(b, ended && gp.why == GP_WHY_USB && !sim.rf_on && sim.gd_rf_off_us >= at && sim.gd_rf_off_us < at + 40 * MS);
   j_until(j_over, 2000);
   j_expect_at("the screen says why", "X_usb");
-  expect("nothing of it is kept, and no marker written", !G.d.have && !G.raw && sim.flash_calls == calls);
+  expect("nothing of it is kept, and no marker written", !G.d.have && !G.partial && sim.flash_calls == calls);
   hold_left();
   j_expect_at("BACK from there", "I3");
 
@@ -1160,21 +1206,15 @@ static void j_no_reading(void)
     expect(b, ok && gp_mark.have && gp_mark.m.clipped == (i == 0 ? 767 : 0) && gp_mark.m.low_ref == (i == 1 ? 767 : 0) && gp_mark.m.lost == (i == 2 ? 767 : 0) && !gp_mark.m.retried);
   }
 
-  // A reading that is far off is drawn as it was read
+  // A reading that is far off is read again
   j_again();
-  attach(DEV_LOAD);
+  antenna(915e6, 12, 70);
   r = sim.gd_readings;
   sim.spike_every = 100;
   ok = j_survey(0);
-  int spikes = 0, as_read = 0, rest = 0;
-  for (int i = 0; i < 767; i++) {
-    int model = j_model(gp_khz[i]), up = model > 796 ? model - 796 : 0;   // 2.5 times the signal: 7.96 dB less far down
-    if ((r + i + 2) % 100 == 0) { spikes++; as_read += abs(gp_trace[i] - up) <= 2 && model - gp_trace[i] > 300; }
-    else rest += abs(model - gp_trace[i]) > 2;
-  }
-  snprintf(b, sizeof b, "every hundredth reading 2.5 times too large: the survey is whole and shows each of the %d as it was read (%d), every other point as the model has it "
-           "(nothing measures an odd point again yet)", spikes, as_read);
-  expect(b, ok && spikes >= 7 && as_read == spikes && !rest);
+  snprintf(b, sizeof b, "every hundredth reading 2.5 times too large: those points were read again (%d), and the trace is what is on PORT 1 (furthest off: %d of 10,000)", gp.again, j_trace_off());
+  expect(b, ok && gp.again >= 7 && gp.again < 40 && sim.gd_readings == r + 768 + gp.again && j_trace_off() <= 20);
+  expect("and shows one dip, at 915 MHz", G.d.n_dips == 1 && abs((int)G.d.dip[0].khz - 915000) < 5000);
   sim.spike_every = 0; sim.noise_off = 0;
   j_rules("readings that fail");
 }
@@ -1188,12 +1228,12 @@ static void j_deadlines(void)
   attach(DEV_LOAD);
   int whole = 1, unbuilt = 0, counted = 0;
   for (int p = GP_WAIT_RELEASE; p < GP_STOPPED; p++) {
-    whole &= gp_phases[p].limit_ms > 0 && (!gp_phases[p].measures || (gp_phases[p].points > 0 && gp_phases[p].points <= GP_POINTS_MAX));
+    whole &= gp_phases[p].limit_ms > 0 && (!gp_phases[p].measures || (gp_phases[p].points > 0 && gp_phases[p].points <= 4 * GP_POINTS_MAX));
     unbuilt += !gp_phases[p].built;
   }
   for (int k = 0; k < GD_JOBS; k++) counted += gp_phases[gp_first[k]].points > GP_COUNT_POINTS;
-  expect("each of the plan's 15 phases has its row: a time limit, and for one that measures the most points it may take. Eleven are not built yet",
-         whole && unbuilt == 11 && GP_PHASES == 17 && GP_STOPPED - GP_WAIT_RELEASE == 15);
+  expect("each of the plan's 15 phases has its row: a time limit, and for one that measures the most points it may take. Eight are not built yet",
+         whole && unbuilt == 8 && GP_PHASES == 17 && GP_STOPPED - GP_WAIT_RELEASE == 15);
   expect("three kinds of job begin with a sweep of more than 100 points, and so with the countdown: the survey, a calibration part, the search for a dip", counted == 3);
 
   // The countdown
@@ -1298,8 +1338,8 @@ static void j_deadlines(void)
   sim.grid_bad = 0;
 
   // The jobs and phases of later milestones
-  static const char *const kind[GD_JOBS] = {"", "the antenna-off check", "a calibration part", "the search for a dip", "the live view", "a second look"};
-  for (int k = GD_JOB_PIN; k < GD_JOBS; k++) {
+  static const char *const kind[GD_JOBS] = {"", "", "", "the search for a dip", "the live view", "a second look", ""};
+  for (int k = GD_JOB_FIND; k <= GD_JOB_AGAIN; k++) {
     if (!j_again()) continue;
     r = sim.gd_readings;
     j_measure(0);
@@ -1308,11 +1348,11 @@ static void j_deadlines(void)
     int shown = j_until(j_over, 10000), counts = gp_phases[gp_first[k]].points > GP_COUNT_POINTS;
     snprintf(b, sizeof b, "%s is not built: STOPPED G-07 %s, nothing measured, the signal never on", kind[k], counts ? "after its countdown" : "at once, with no countdown");
     expect(b, shown && j_by_itself(GD_STOP_NOT_BUILT) && sim.gd_readings == r && (counts ? sim.us - began > 3000 * MS && sim.us - began < 4500 * MS : sim.us - began < 1500 * MS));
-    if (k == GD_JOB_PIN) j_shot("J_stopped_G-07");
+    if (k == GD_JOB_FIND) j_shot("J_stopped_G-07");
   }
-  static const uint8_t later[] = {GP_RETAKE, GP_CLOSEUP_1, GP_CLOSEUP_2, GP_CLOSEUP_3, GP_CLOSEUP_4, GP_THIRD_MODE};
+  static const uint8_t later[] = {GP_CLOSEUP_1, GP_CLOSEUP_2, GP_CLOSEUP_3, GP_CLOSEUP_4, GP_THIRD_MODE};
   int ended_n = 0;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 5; i++) {
     if (!j_again()) continue;
     j_measure(0);
     j_until(j_surveying, 6000);
@@ -1320,7 +1360,7 @@ static void j_deadlines(void)
     gp_phase(later[i]);
     ended_n += j_until(j_over, 3000) && j_by_itself(GD_STOP_NOT_BUILT) && sim.gd_readings <= r;
   }
-  expect("the six phases that only follow others (measure again, the four close-ups, the third mode): each ends in STOPPED G-07, nothing measured", ended_n == 6);
+  expect("the five phases that only follow others (the four close-ups, the third mode): each ends in STOPPED G-07, nothing measured", ended_n == 5);
   j_rules("every phase's time limit");
 }
 
@@ -1328,7 +1368,7 @@ static void j_deadlines(void)
 static void j_wipe_guide(void)
 {
   sim_flash_writable(1);
-  memset(SIM_FLASH + (LV_GUIDE_BASE - LV_FLASH_BASE), 0xFF, LV_GUIDE_END - LV_GUIDE_BASE);
+  memset(SIM_FLASH + (LV_GUIDE_STATE - LV_FLASH_BASE), 0xFF, LV_GUIDE_END - LV_GUIDE_STATE);   // (the calibration stays)
   sim_flash_writable(0);
 }
 // A survey in which the power goes in call `cut` to flash of the marker's write: 1 the erase, 2 what it holds, 3 its header
@@ -1589,7 +1629,7 @@ static void j_stops(void)
     if (w == GD_IN_POLL) { j_walk(); step = GD_I5; }
     else if (w != GD_IN_OPEN) {
       hold_right();
-      if (w == GD_IN_BACK || w == GD_IN_KEY) { j_pick("What is this antenna"); step = GD_I0; }
+      if (w == GD_IN_BACK || w == GD_IN_KEY) { j_pick("What is this antenna"); step = GD_I1; }
     }
     switch (w) {
       case GD_IN_POLL:   j_measure(0); j_until(j_counting, 500); sim.crumb_trap = where; j_until(j_off, 500); break;
@@ -1640,11 +1680,13 @@ static void j_battery(void)
     expect(b, gp_batt_low() == low && says("Battery too low to calibrate") == low);
     expect("Calibrate", j_pick("Calibrate") && j_on("C"));
     hold_right();
-    j_expect_at(low ? "its MEASURE is refused" : "its MEASURE is not refused: it is what it was, not built", low ? "X_battery" : "X_not_yet");
+    j_expect_at(low ? "its MEASURE is refused" : "its MEASURE is not refused: it begins", low ? "X_battery" : "C");
+    expect(low ? "nothing runs" : "hands off", low ? !gd_busy() : gd_busy() && says("HANDS OFF"));
+    if (!low) { click_right(); expect("a click stops it, where it was begun", j_on("C") && !gd_busy() && says("Stopped.")); }
     expect("nothing was measured, erased or written", sim.flash_calls == calls && sim.gd_readings == r && !sim.rf_on);
     if (low) expect("Battery too low", says("Battery too low"));
-    hold_left(); hold_left();
-    j_expect_at("BACK twice", "G0");
+    hold_left(); if (low) hold_left();
+    j_expect_at("BACK", "G0");
   }
   sim.vbat_mv = 3499;
   idle(2);
@@ -1675,10 +1717,14 @@ static void j_erase(void)
   idle(3);
   expect("the guide is back on Screw it on PORT 1, which says that it stopped", j_by_hand());
   calls = sim.flash_calls;
-  expect("a survey after that still runs, and writes no marker: nothing is saved again until the unit is switched off", j_survey(0) && sim.flash_calls == calls && !gp_mark.have && lv_saves_off);
+  hold_right();
+  j_expect_at("MEASURE now asks for a calibration, as there is none any more", "C");
+  hold_right();
+  expect("which cannot be made: nothing is saved again until the unit is switched off. STOPPED G-02, with nothing erased or written",
+         j_until(j_over, 5000) && j_on("X_stopped") && says("STOPPED G-02") && says("Not saved. No guide calibration yet.") && sim.flash_calls == calls && lv_saves_off && !G.cal);
   expect("the guide's part still reads erased", flash_blank(LV_GUIDE_BASE, LV_GUIDE_END - LV_GUIDE_BASE));
   off_on();
-  expect("switched off and on: no marker", !gp_mark.have);
+  expect("switched off and on: no marker and no calibration", !gp_mark.have && !G.cal);
   j_rules("the console's erase");
 }
 
@@ -1703,7 +1749,7 @@ static void j_ways_out(void)
   expect("BACK all the way to the main menu: the signal was off as the guide was left, and averaging automatic", !gp.owns && sim.avg == 0 && !sim.gd_rf_leak && !sim.gd_avg_leak);
   j_for(1500);
   expect("there the unit sweeps in the background again", sim.sweeps > sweeps && sim.rf_on && sim.avg == 0);
-  expect("nothing of the survey is kept: a raw trace is for its own screen", !G.d.have && !G.raw);
+  expect("and nothing half done was kept", !G.partial && !gd_busy());
   hold_right();
   j_for(500);
   expect("into the guide again: the signal goes off", j_on("G0") && gp.owns && !sim.rf_on);
@@ -1758,10 +1804,276 @@ static void j_ways_out(void)
 }
 
 //------------------------------------------------------------------------------
+// The calibration, made through its screens
+//------------------------------------------------------------------------------
+// MEASURE on the calibration step shown, with `dev` on PORT 1, left alone until it is over. 1: it ended
+static int j_part(int dev)
+{
+  attach(dev);
+  hold_right();
+  return j_until(j_over, 120000);
+}
+// On from the last of them: to the antenna, or to the guide's first screen if that is where it was begun
+static int j_stored(void) { return j_on("I3") || j_on("I1") || j_on("G0"); }
+// All four, from step 1, with the right parts. 1: it is stored
+static int j_calibration(void)
+{
+  return j_on("C") && G.cal_part == 0 && j_part(DEV_OPEN) && j_on("C") && G.cal_part == 1 && j_part(DEV_SHORT) && j_on("C") && G.cal_part == 2 &&
+         j_part(DEV_LOAD) && j_on("C_empty") && j_part(DEV_NOTHING) && j_stored() && G.cal;
+}
+static void j_calibrate(void)
+{
+  char b[400];
+  section("84. A new unit: the calibration, then an antenna for 915 MHz", SAVED_ERASED);
+  g_fixtures();
+  expect("there is no calibration", !G.cal && !gp_cal.bank);
+  hold_right();
+  expect("What is this antenna, and the questions", j_pick("What is this antenna") && j_pick("I have the three parts") && j_pick("PIN, loose nut") && j_pick("Stick in a plastic cover"));
+  j_expect_at("the shape leads to the calibration", "C");
+  expect("it asks for the OPEN", says("Attach the OPEN") && says("STEP 1 OF 4"));
+  j_shot("J_C_open");
+  attach(DEV_OPEN);
+  uint64_t t = sim.us;
+  hold_right();
+  expect("MEASURE: hands off", j_on("C") && gd_busy() && says("HANDS OFF"));
+  j_until(j_counting, 2000);
+  j_shot("J_C_hands_off");
+  j_arg = sim.gd_readings + 700;
+  j_until(j_reading, 60000);
+  j_for(400);
+  expect("then how far it is, and how to stop", says("MEASURING ") && find_key("STOP", &(int){0}, &(int){0}) && sim.rf_on);
+  j_shot("J_C_measuring");
+  expect("the OPEN is done", j_until(j_over, 120000) && j_on("C") && G.cal_part == 1 && !sim.rf_on && !gd_busy());
+  snprintf(b, sizeof b, "nominal: %.1f s from MEASURE to the next step", (sim.us - t) / 1e6);
+  printf("       %s\n", b);
+  expect("SHORT comes next, with OPEN marked done", says("Attach the SHORT") && says("done"));
+  j_shot("J_C_short");
+  expect("the SHORT, the LOAD", j_part(DEV_SHORT) && G.cal_part == 2 && says("Attach the LOAD") && j_part(DEV_LOAD));
+  j_expect_at("then PORT 1 left empty", "C_empty");
+  expect("nothing is in use yet", !G.cal && !gp_cal.bank);
+  j_shot("J_C_empty");
+  expect("which is read, and the calibration stored: on to the antenna", j_part(DEV_NOTHING) && j_on("I3") && G.cal && gp_cal.bank == LV_GUIDE_BANK_A && j_seq() == 1);
+  j_shot("J_I3_calibrated");
+  off_on();
+  expect("switched off and on, it is still there", G.cal && gp_cal.bank == LV_GUIDE_BANK_A);
+
+  antenna(915e6, 12, 70);
+  expect("the questions again, and no calibration this time", j_walk());
+  expect("the survey", j_survey(0));
+  snprintf(b, sizeof b, "corrected with the calibration just made, every point of the trace is what is on PORT 1 (furthest off: %d of 10,000)", j_trace_off());
+  expect(b, j_trace_off() <= J_OFF);
+  hold_right(); hold_right();
+  expect("915 MHz", j_pick("About a hand long") && j_on("I7") && says("915 MHz") && G.d.family == GD_FAM_915);
+
+  // Another one, from the guide's first screen
+  while (U.view == V_GUIDE && G.step != GD_G0 && sim.powered) hold_left();
+  expect("Calibrate, on the first screen", j_pick("Calibrate") && j_on("C"));
+  expect("a second calibration: in the other bank, and the first is left as it was", j_calibration() && gp_cal.bank == LV_GUIDE_BANK_B && j_seq() == 2 && gp_cal_at(LV_GUIDE_BANK_A) != NULL);
+  while (U.view == V_GUIDE && G.step != GD_G0 && sim.powered) hold_left();
+  expect("a third: in the first again", j_pick("Calibrate") && j_calibration() && gp_cal.bank == LV_GUIDE_BANK_A && j_seq() == 3);
+  off_on();
+  expect("switched off and on: the third is in use", G.cal && j_seq() == 3);
+  j_rules("the calibration");
+}
+
+//------------------------------------------------------------------------------
+static int j_to_cal(void)
+{
+  if (!sim.powered) off_on();
+  if (U.view == V_MENU) hold_right();
+  for (int n = 0; n < 12 && sim.powered && U.view == V_GUIDE && G.step != GD_G0; n++) hold_left();
+  return j_pick("Calibrate") && j_on("C") && G.cal_part == 0;
+}
+static void j_cal_faults(void)
+{
+  char b[400];
+  j_section("85. Wrong parts, and calibrations that are stopped, fail or lose power", SAVED_ERASED);
+  // The wrong part
+  expect("Calibrate", j_walk() && j_to_cal());
+  expect("the OPEN", j_part(DEV_OPEN) && G.cal_part == 1);
+  expect("OPEN still on for the SHORT: it says so, and stays on this step", j_part(DEV_OPEN) && j_on("C") && G.cal_part == 1 && G.cal_warn == 1 && says("That reads like an OPEN"));
+  j_shot("J_C_short_is_open");
+  expect("measured again with the SHORT: done", j_part(DEV_SHORT) && G.cal_part == 2 && !G.cal_warn);
+  expect("SHORT still on for the LOAD: it says so", j_part(DEV_SHORT) && G.cal_part == 2 && G.cal_warn == 2 && says("That reads like a SHORT"));
+  expect("OPEN on for the LOAD: it says so", j_part(DEV_OPEN) && G.cal_part == 2 && G.cal_warn == 1);
+  tap_key("IGNORE");
+  j_expect_at("IGNORE: on to the next all the same", "C_empty");
+  expect("the empty port does not read as one then: Check the three parts", j_part(DEV_NOTHING) && j_on("I8i") && says("Check the three parts"));
+  j_shot("J_I8i_check_parts");
+  expect("nothing was saved, and the calibration from before is in use", G.cal && j_seq() == 1 && gp_cal.bank == LV_GUIDE_BANK_A && !gp_cal_at(LV_GUIDE_BANK_B));
+  hold_left();
+  j_expect_at("BACK", "C_empty");
+  // OPEN and SHORT the wrong way round; and something on PORT 1 that should be empty
+  expect("Calibrate again", j_to_cal() && j_part(DEV_SHORT) && j_part(DEV_OPEN) && j_on("C") && G.cal_part == 2 && j_part(DEV_LOAD) && j_on("C_empty"));
+  expect("OPEN and SHORT swapped: the empty port gives it away", j_part(DEV_NOTHING) && j_on("I8i") && j_seq() == 1);
+  expect("Calibrate again", j_pick("Calibrate again") && j_on("C") && G.cal_part == 0 && j_part(DEV_OPEN) && j_part(DEV_SHORT) && j_part(DEV_LOAD) && j_on("C_empty"));
+  expect("the LOAD left on PORT 1: Check the three parts", j_part(DEV_LOAD) && j_on("I8i") && j_seq() == 1);
+  hold_left();
+  expect("BACK, and with PORT 1 empty the same three parts are good: stored", j_on("C_empty") && j_part(DEV_NOTHING) && j_on("I3") && j_seq() == 2 && gp_cal.bank == LV_GUIDE_BANK_B);
+  // Kept all the same
+  expect("once more with the LOAD left on", j_to_cal() && j_part(DEV_OPEN) && j_part(DEV_SHORT) && j_part(DEV_LOAD) && j_part(DEV_LOAD) && j_on("I8i"));
+  expect("Keep it all the same: it is stored, on to the antenna", j_pick("Keep it all the same") && j_on("I8i") && says("again to confirm") && j_pick("Keep it all the same") && j_stored() && j_seq() == 3 && gp_cal_at(gp_cal.bank));
+
+  // Stopped in each part
+  j_give_cal();
+  off_on();
+  static const int devs[4] = {DEV_OPEN, DEV_SHORT, DEV_LOAD, DEV_NOTHING};
+  int stopped = 0, kept = 0;
+  for (int part = 0; part < 4; part++) {
+    int ok = j_to_cal();
+    for (int k = 0; k < part; k++) ok = ok && j_part(devs[k]);
+    attach(devs[part]);
+    long r = sim.gd_readings;
+    if (part == 3) { sim.jog_at_reading = r + 10; sim.jog_at_ms = 150; hold_right(); }   // (1.2 s in one pass: the click comes as a reading does)
+    else {
+      hold_right();
+      j_arg = r + 40;
+      ok = ok && j_until(j_reading, 10000);
+      if (part & 1) touch_at(50, 160, 200, 150); else jog_at(50, LV_KEY_RIGHT, 150);
+    }
+    j_for(700);
+    sim.jog_at_reading = 0;
+    ok = ok && !gd_busy() && !sim.rf_on && sim.gd_readings > r && sim.gd_readings < r + 120 && says("Stopped.") && (part < 3 ? j_on("C") && G.cal_part == part : j_on("C_empty") && sim.gd_readings < r + 13);
+    stopped += ok;
+    if (part == 1) j_shot("J_C_stopped");
+    kept += G.cal && j_seq() == 1 && gp_cal.bank == LV_GUIDE_BANK_A;
+    ok = j_part(devs[part]);
+    if (part < 3 && !(ok && (part < 2 ? G.cal_part == part + 1 : j_on("C_empty")))) stopped--;
+    if (part == 3) expect("stopped at the empty port and measured again: stored", j_stored() && j_seq() == 2);
+    if (part == 3) break;
+    off_on();
+    kept += G.cal && j_seq() == 1;
+  }
+  expect("stopped in each of the four, by a click or a tap: it stays on that step, which says Stopped, and is measured again from there", stopped == 4);
+  expect("and the calibration from before was in use each time, also after switching off", kept == 7);
+
+  // Every call to flash of a whole calibration: the chip refuses it, and the power goes in it
+  int calls = 0, n_fail = 0, good_fail = 0, n_cut = 0, good_cut = 0;
+  j_give_cal();
+  off_on();
+  long c0 = sim.flash_calls;
+  expect("a whole calibration", j_to_cal() && j_calibration() && j_seq() == 2);
+  calls = (int)(sim.flash_calls - c0);
+  snprintf(b, sizeof b, "it makes %d calls to flash", calls);
+  expect(b, calls > 30 && calls < 80);
+  for (int how = 0; how < 2; how++)
+    for (int n = 1; n <= calls; n++) {
+      j_give_cal();
+      off_on();
+      if (!j_to_cal()) continue;
+      long at = sim.flash_calls + n;
+      if (how) sim.flash_cut = n; else sim.flash_fail_nth = n;
+      int whole = 0, ended = 0;
+      for (int k = 0; k < 4 && !ended; k++) {
+        attach(devs[k]);
+        hold_right();
+        if (sim.powered) j_until(j_over, 120000);
+        ended = !sim.powered || j_on("X_stopped");
+        whole = !ended && j_stored();
+        if (sim.powered) run();
+      }
+      int had = sim.flash_calls >= at;
+      sim.flash_cut = sim.flash_fail_nth = 0;
+      if (how) {
+        n_cut += had && !sim.powered;
+        off_on();
+        good_cut += G.cal && j_seq() == 1 && gp_cal_at(LV_GUIDE_BANK_A);
+      } else {
+        n_fail += had && ended && !whole;
+        int use = G.cal && j_seq() == 1;
+        off_on();
+        good_fail += use && G.cal && j_seq() == 1;
+      }
+    }
+  snprintf(b, sizeof b, "the chip refuses each of them in turn: %d times STOPPED, and %d times the calibration from before is still in use, also after switching off", n_fail, good_fail);
+  expect(b, n_fail == calls && good_fail == calls);
+  snprintf(b, sizeof b, "the power goes in each of them in turn: %d times off, and at the next start %d times the calibration from before is in use", n_cut, good_cut);
+  expect(b, n_cut == calls && good_cut == calls);
+  // What is read as a calibration
+  j_give_cal();
+  sim_flash_writable(1);
+  ((uint8_t *)(uintptr_t)gp_std(LV_GUIDE_BANK_A, 1))[3000] ^= 4;
+  sim_flash_writable(0);
+  off_on();
+  expect("one bit of the SHORT changed in flash: at the next start there is no calibration, and it is asked for", !G.cal && (hold_right(), j_pick("What is this antenna")) && j_on("I0"));
+  j_rules("calibrations that fail");
+}
+
+//------------------------------------------------------------------------------
+// The verdict on things that are known
+static int j_ask(void)
+{
+  if (!j_again() || !j_survey(0)) return 0;
+  hold_right();
+  if (j_on("I5_closeup")) hold_right();
+  if (j_on("I6")) j_pick("About a hand long");
+  return 1;
+}
+static void j_verdicts(void)
+{
+  static const struct { double mhz, q, ohms; int family; const char *text; } list[] = {
+    {146, 12, 60, 1, "146 MHz"}, {433.9, 12, 55, 6, "433 MHz"}, {868, 14, 60, GD_FAM_868, "868 MHz"}, {915, 12, 70, GD_FAM_915, "915 MHz"},
+    {1090, 14, 45, 13, "1090 MHz"}, {1575.4, 20, 55, 15, "1575 MHz"}, {2440, 10, 62, 17, "2.4 GHz"}, {5500, 9, 60, 19, "5 GHz"},
+  };
+  char b[300];
+  j_open("86. What the guide says of antennas, and of things that are none", SAVED_ERASED);
+  for (int i = 0; i < (int)(sizeof list / sizeof list[0]); i++) {
+    antenna(list[i].mhz * 1e6, list[i].q, list[i].ohms);
+    int ok = j_ask() && j_on("I7");
+    snprintf(b, sizeof b, "an antenna for %.1f MHz: %s (%s, family %s, dip at %.1f MHz)", list[i].mhz, list[i].text, j_at(),
+             G.d.family < GD_FAMILIES ? gd_families[G.d.family].band : "none", G.d.n_dips ? G.d.dip[G.d.dip_sel].khz / 1e3 : 0.0);
+    expect(b, ok && G.d.family == list[i].family && fabs(G.d.dip[G.d.dip_sel].khz / 1e3 - list[i].mhz) < list[i].mhz * 0.005 && G.d.conf != GD_CONF_NONE);
+  }
+  static const struct { int dev; const char *step, *what, *shot; } none[] = {
+    {DEV_SHORT, "I8d", "the SHORT", "J_I8d_short"}, {DEV_LOAD, "I8f", "the LOAD", "J_I8f_absorbs"}, {DEV_NOTHING, "I8b", "nothing at all", "J_I8b_no_contact"},
+  };
+  for (int i = 0; i < 3; i++) {
+    attach(none[i].dev);
+    int ok = j_ask();
+    snprintf(b, sizeof b, "%s on PORT 1: %s (got %s)", none[i].what, none[i].step, j_at());
+    expect(b, ok && j_on(none[i].step) && !gd_busy());
+    j_shot(none[i].shot);
+    hold_left();
+    expect("BACK is the graph", j_on("I5") && says("READY"));
+    if (i == 0) j_shot("J_I5_no_dip");
+  }
+
+  // With an adapter on, whether the antenna's pin touches is asked by taking the antenna off
+  for (int touches = 0; touches < 2; touches++) {
+    off_on();
+    hold_right();
+    attach(DEV_NOTHING);
+    int ok = j_pick("What is this antenna") && j_pick("HOLE, loose nut");
+    if (ok) j_pick("I have the adapter");
+    ok = ok && j_pick("Stick in a plastic cover") && j_on("I3") && G.adapter == GD_ADAPTER_ON && j_survey(0);
+    hold_right();
+    snprintf(b, sizeof b, "nothing but reflection, with an adapter on: it asks for the antenna to be taken off (%s)", j_at());
+    expect(b, ok && j_on("I8a"));
+    if (!touches) j_shot("J_I8a_unscrew");
+    if (touches) { sim.dev_r = 400; attach(DEV_RESISTOR); }
+    int picked = j_pick("Unscrew only the antenna");
+    j_until(j_over, 30000);
+    snprintf(b, sizeof b, "%s: %s (got %s)", touches ? "with it off the reading is another" : "with it off the reading is the same: it never touched", touches ? "I8c" : "I8b", j_at());
+    expect(b, picked && j_on(touches ? "I8c" : "I8b") && !sim.rf_on && !gd_busy());
+  }
+  // The calibration that no longer fits
+  expect("again", j_again());
+  attach(DEV_OPEN);
+  sim.spike_every = 1;                                // (every raw reading 2.5 times too large)
+  int ok = j_survey(0);
+  sim.spike_every = 0;
+  hold_right();
+  snprintf(b, sizeof b, "more comes back than went out: Calibrate again, and no word of the antenna (got %s)", j_at());
+  expect(b, ok && j_on("I8h") && says("CALIBRATE AGAIN"));
+  expect("which it leads to", j_pick("Calibrate again") && j_on("C"));
+  j_rules("the verdicts");
+}
+
+//------------------------------------------------------------------------------
 static void j_whole_run(void)
 {
   char b[400];
-  printf("83. Over the whole run\n");
+  printf("89. Over the whole run\n");
   if (sim.gd_bad_s[0]) printf("       first: %s\n", sim.gd_bad_s);
   expect("with the jog itself down for 5 ms or more, no reading of the guide's was ever begun and its job never took a step", sim.gd_jog_work == 0);
   if (sim.flash_jog) printf("       first: %s\n", sim.flash_jog_s);
@@ -1802,22 +2114,12 @@ static void j_whole_run(void)
 #define JZ_SEED_JOG  0x51A7E5EDu
 #define JZ_SEED_TAPS 0x0DDBA11Au
 
-// How far the whole trace is from the model's signal, as a share of full reflection, in 0.0001
-static int j_trace_off(void)
-{
-  double worst = 0;
-  for (int i = 0; i < GP_GRID_POINTS; i++) {
-    double d = fabs(pow(10.0, -gp_trace[i] / 2000.0) - cabs(sim_raw_khz(gp_khz[i])));
-    if (d > worst) worst = d;
-  }
-  return (int)(worst * 1e4);
-}
 // Back to "Screw it on PORT 1" from where a survey ends, by the jog. 1: there
 static int j_return(void)
 {
   if (!sim.powered || U.view != V_GUIDE || gd_busy()) return 0;
-  if (G.step == GD_I5 || G.step == GD_X_STOPPED || G.step == GD_X_USB || G.step == GD_X_NIY) hold_left();
-  if (sim.powered && U.view == V_GUIDE && G.step == GD_I5 && !gd_busy()) hold_left();   // (Not in this build yet leads back to the graph)
+  if (G.step == GD_I5 || G.step == GD_X_STOPPED || G.step == GD_X_USB || (G.step > GD_I5 && G.step <= GD_I8J)) hold_left();
+  if (sim.powered && U.view == V_GUIDE && G.step == GD_I5 && !gd_busy()) hold_left();   // (a verdict leads back to the graph)
   if (sim.powered && U.view == V_GUIDE && G.step == GD_I2) j_pick("Stick in a plastic cover");
   return sim.powered && j_on("I3") && !gd_busy();
 }
@@ -1837,6 +2139,7 @@ static long j_fuzz(long n, uint32_t seed, int taps)
   char b[700];
   long bad = 0, halts = 0, dead = 0, stuck = 0, cue_left = 0, unended = 0, wrong = 0, unbegun = 0;
   section(taps ? "91. Made-up presses, taps and faults while the survey runs" : "90. Made-up presses of the jog and faults while the survey runs", SAVED_KEPT);
+  j_give_cal();
   sim.fz_rng = sim.salt ? seed ^ (uint32_t)sim.salt * 2654435761u : seed;
   memset(&jz, 0, sizeof jz);
   int held0 = sim.acted_held, early0 = sim.acted_early, cue_early0 = sim.cue_early, lcd0 = sim.lcd_bad, flash0 = sim.flash_bad, boot0 = sim.bootloader, jog0 = sim.flash_jog;
@@ -1948,7 +2251,7 @@ static long j_fuzz(long n, uint32_t seed, int taps)
         jz.begun++;
         if (j_on("I5") && G.d.phase == GD_PH_READY) {
           jz.whole++;
-          if (G.d.trace_n != GP_GRID_POINTS || (!faulty && j_trace_off() > 60) || (w >= 6 && !(gp_mark.have && gp_mark.m.points == GP_GRID_POINTS))) {
+          if (G.d.trace_n != GP_GRID_POINTS || (!faulty && j_trace_off() > J_OFF) || (w >= 6 && !(gp_mark.have && gp_mark.m.points == GP_GRID_POINTS))) {
             wrong++; why = "the survey ran to READY, and its trace is not the model's signal, or its marker was not written";
           }
         }
@@ -2013,6 +2316,76 @@ static long j_fuzz(long n, uint32_t seed, int taps)
 }
 
 //------------------------------------------------------------------------------
+// The same against a calibration that is being made. Whatever comes of it, at the next start there
+// is a whole calibration: the one from before, or the new one if it was stored.
+static void j_fuzz_cal(long n)
+{
+  static const int devs[4] = {DEV_OPEN, DEV_SHORT, DEV_LOAD, DEV_NOTHING};
+  char b[300];
+  long bad = 0, stored = 0, cuts = 0, jobs = 0;
+  section("93. Made-up presses, taps and faults while a calibration is made", SAVED_KEPT);
+  sim.fz_rng = sim.salt ? 0xCA11B8A7u ^ (uint32_t)sim.salt * 2654435761u : 0xCA11B8A7u;
+  sim.vbat_mv = 3950;
+  int rules0 = j_rules_n(), jog0 = sim.flash_jog, flash0 = sim.flash_bad, held0 = sim.acted_held;
+  j_give_cal();
+  for (long seq = 0; seq < n; seq++) {
+    const char *why = NULL;
+    off_on();
+    const gp_head_t *h = (const gp_head_t *)(uintptr_t)gp_cal.bank;
+    if (!G.cal || !h) { printf("  FAIL sequence %ld: no calibration at switch-on\n", seq); bad++; j_give_cal(); continue; }
+    uint32_t was = h->seq;
+    hold_right();
+    int i = j_row("Calibrate");
+    for (int k = 0; k < GD_ROWS_MAX && G.sel != i; k++) click_right();
+    hold_right();
+    if (!j_on("C")) { printf("  FAIL sequence %ld: not on the calibration (%s)\n", seq, j_at()); bad++; continue; }
+    int cut = 0;
+    for (int tries = 0; tries < 8 && sim.powered && U.view == V_GUIDE && (j_on("C") || j_on("C_empty")); tries++) {
+      int part = j_on("C_empty") ? 3 : G.cal_part;
+      uint32_t f = fz_rand() % 100;
+      attach(devs[f < 6 ? fz_rand() % 4 : part]);
+      if (f >= 6 && f < 14) { sim.flash_cut = 1 + (int)(fz_rand() % 16); cut = 1; }
+      else if (f < 20) sim.flash_fail = 1;
+      else if (f < 26) { sim.gd_point_no = 0; sim.gd_last_khz = 0; sim.gd_fail_every = 2 + (int)(fz_rand() % 60); }
+      hold_right();
+      jobs += sim.powered && gd_busy();
+      if (f >= 40 && f < 75)
+        for (int k = 1 + (int)(fz_rand() % 3); k > 0; k--) {
+          uint64_t at = sim.us + (uint64_t)(fz_rand() % 26000) * MS;
+          if (fz_rand() % 2) { fz_event(at, EV_KEYS, fz_mask(), 0); fz_event(at + (uint64_t)fz_ms() * MS, EV_KEYS, 0, 0); }
+          else { fz_event(at, EV_TOUCH, (int)(fz_rand() % LV_W), (int)(fz_rand() % LV_H)); fz_event(at + 150 * MS, EV_LIFT, 0, 0); }
+          run();
+          if (!sim.powered) break;
+        }
+      if (sim.powered) j_until(j_over, 120000);
+      if (sim.powered) run();
+      sim.gd_fail_every = sim.flash_fail = sim.flash_cut = 0;
+      if (sim.powered && gp_running()) { why = "a job did not end"; break; }
+      if (sim.powered && gp.owns && sim.rf_on) { why = "the job is over and the signal is on"; break; }
+      if (!sim.powered && sim.halt_why != HALT_POWER_CUT) { why = "the unit stopped"; break; }
+      if (sim.powered && G.cal_warn && fz_rand() % 2) tap_key("IGNORE");
+    }
+    cuts += !sim.powered && cut;
+    power_off();
+    off_on();
+    uint32_t is = j_seq();
+    if (!why && (!G.cal || (is != was && is != was + 1))) why = "at the next start the calibration is neither the one from before nor the new one";
+    if (!why && j_rules_n() != rules0) why = sim.gd_bad_s;
+    if (!why && sim.flash_jog != jog0) why = sim.flash_jog_s;
+    if (!why && sim.flash_bad != flash0) why = "a rule of flash was broken";
+    if (!why && sim.acted_held != held0) why = sim.acted_held_s;
+    stored += is == was + 1;
+    if (why) {
+      if (bad++ < 5) printf("  FAIL sequence %ld: %s\n", seq, why);
+      rules0 = j_rules_n(); jog0 = sim.flash_jog; flash0 = sim.flash_bad; held0 = sim.acted_held;
+    }
+  }
+  printf("       %ld sequences, %ld parts begun, %ld calibrations stored, %ld power cuts\n", n, jobs, stored, cuts);
+  snprintf(b, sizeof b, "%ld calibrations with made-up presses, wrong parts, failed readings, a chip that refuses and power cuts: every one kept every rule, and there was always a whole calibration at the next start", n);
+  expect(b, !bad && (n < 50 || (stored > n / 10 && cuts > n / 20)));
+}
+
+//------------------------------------------------------------------------------
 static int t_job(int argc, char **argv)
 {
   if (sim.fuzz) {
@@ -2020,7 +2393,8 @@ static int t_job(int argc, char **argv)
     long begun = j_fuzz(sim.fuzz, JZ_SEED_JOG, 0);
     begun += j_fuzz(sim.fuzz, JZ_SEED_TAPS, 1);
     sim.vbat_mv = mv;
-    printf("92. Both runs\n");
+    j_fuzz_cal(sim.fuzz / 20);
+    printf("94. Both runs against surveys\n");
     printf("       a survey was running in %ld of the %ld sequences\n", begun, 2 * (long)sim.fuzz);
     expect("in nine of ten, and in 20,000 or more of a run of 11,000 and 11,000", begun * 10 >= 2 * (long)sim.fuzz * 9 && (sim.fuzz < 11000 || begun >= 20000));
     printf("\n%s: %d failure(s)\n", sim.fails ? "FAILED" : "ALL PASSED", sim.fails);
@@ -2044,6 +2418,9 @@ static int t_job(int argc, char **argv)
   j_battery();
   j_erase();
   j_ways_out();
+  j_calibrate();
+  j_cal_faults();
+  j_verdicts();
   j_whole_run();
   if (sim.salt || sim.disturb) printf("       (--salt or --disturb: no picture was saved or compared)\n");
   else sim.fails += golden_finish(argc, argv);

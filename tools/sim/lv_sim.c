@@ -183,7 +183,7 @@ static struct {
   int n_lvt, lvt_rot;
   uint64_t lvt_us;
   // flash
-  int flash_bad, flash_calls, flash_fail, flash_cut;
+  int flash_bad, flash_calls, flash_fail, flash_cut, flash_fail_nth;   // (the last: only the nth call from now is refused)
   long flash_sectors, flash_words;
   uint32_t flash_lo, flash_hi;            // lowest and highest address changed
   uint8_t flash_erased[(LV_FLASH_END - LV_FLASH_BASE) / LV_FLASH_SECTOR];    // sector by sector: erased by the firmware,
@@ -714,6 +714,7 @@ int lv_flash_erase(uint32_t addr, uint32_t len)
   if (addr & (LV_FLASH_SECTOR - 1)) return sim_flash_refuse("erase not on a sector boundary", addr, len);
   if (len & (LV_FLASH_SECTOR - 1)) sim_flash_refuse("erase of part of a sector (the whole sector goes)", addr, len);
   if (sim.flash_fail > 0) { sim.flash_fail--; return 0; }
+  if (sim.flash_fail_nth && --sim.flash_fail_nth == 0) return 0;
   uint32_t sectors = (len + LV_FLASH_SECTOR - 1) / LV_FLASH_SECTOR;
   int cut = sim.flash_cut && --sim.flash_cut == 0;
   if (cut) sectors = sectors / 2;                   // the power goes half-way through
@@ -739,6 +740,7 @@ int lv_flash_write(uint32_t addr, const void *data, uint32_t len)
   if (!sim_flash_inside(addr, len + (len & 1))) return sim_flash_refuse("write outside the area", addr, len);
   if (addr & 1) return sim_flash_refuse("write at an odd address", addr, len);
   if (sim.flash_fail > 0) { sim.flash_fail--; return 0; }
+  if (sim.flash_fail_nth && --sim.flash_fail_nth == 0) return 0;
   if (sim.flash_silent > 0) { sim.flash_silent--; sim_tick((uint64_t)(len / 2) * US_PROGRAM); return 1; }   // a chip that says yes and wrote nothing
   int cut = sim.flash_cut && --sim.flash_cut == 0, ok = 1;
   uint32_t n = cut ? (len / 2) & ~1u : len, i;
@@ -1411,7 +1413,7 @@ static void section(const char *title, int saved)
   sim.gestures = (int)(seed_of(name, 'g') % 600);
   sim.init_result = 0;
   sim.usb_busy_from = sim.usb_busy_until = 0;
-  sim.noise_off = sim.meas_fail = sim.meas_flag = sim.flash_fail = sim.flash_cut = sim.click_in_redraw = 0;
+  sim.noise_off = sim.meas_fail = sim.meas_flag = sim.flash_fail = sim.flash_cut = sim.flash_fail_nth = sim.click_in_redraw = 0;
   sim.touch_jump = sim.touch_reads = sim.touch_bounce = sim.end_click = 0;
   sim.touch_gap_us = 2500;
   sim.fail_if = NULL;

@@ -8,8 +8,9 @@
  *
  * Nothing here measures. Whatever would measure goes through gd_measure(),
  * which hands a job to the port (LITEVNA64/guide_port.c) when the port says
- * that it measures, and otherwise leads to "Not in this build yet". The
- * firmware is built with the port's jobs switched off (GUIDE_MEASURES there).
+ * that it measures, and otherwise leads to "Not in this build yet". "What is
+ * this antenna" is whole; of "Tune an antenna" only the screens are there, and
+ * a build that measures says so at its first step.
  * Steps that show a measured figure are entered only with a measurement in
  * G.d: a job puts one there, and so does the simulator's test entry
  * (DT_GUIDE_TEST, at the end of this file, never built into the firmware).
@@ -23,8 +24,8 @@ static void dt_help_open(void);
 
 // What the port supplies (LITEVNA64/guide_port.c): the measurement job, and what guards it.
 // A job is begun on a graph step; it fills G.d as it goes and ends by itself in gd_job_ended()
-// or with G.d.phase at GD_PH_READY. Only the survey is built so far.
-enum { GD_JOB_SURVEY, GD_JOB_PIN, GD_JOB_CAL, GD_JOB_FIND, GD_JOB_LIVE, GD_JOB_AGAIN, GD_JOBS };
+// or, done, in gd_survey_done() and its like. Those of tuning (FIND, LIVE, AGAIN) are not built.
+enum { GD_JOB_SURVEY, GD_JOB_PIN, GD_JOB_CAL, GD_JOB_FIND, GD_JOB_LIVE, GD_JOB_AGAIN, GD_JOB_EMPTY, GD_JOBS };
 enum { GD_IN_POLL = 1, GD_IN_CHOOSE, GD_IN_BACK, GD_IN_MOVE, GD_IN_KEY, GD_IN_TOUCH, GD_IN_OPEN, GD_IN_ERASE };   // where the breadcrumb was set
 static int  gp_measures(void);          // 0: this build measures nothing
 static int  gp_usb_refuses(void);       // rule 8
@@ -35,6 +36,10 @@ static int  gp_own(int on);             // the guide takes the radio, or gives i
 static int  gp_touch_ignored(void);     // the panel read touched for 2 s as the job began: a tap stops nothing
 static void gp_crumb(uint8_t where);    // the breadcrumb: set on the way into a handler, cleared (0) on the way out
 static uint8_t gp_crumb_found(void);    // the step + 1 the last run stopped in, 0: none
+static void gp_judge(void);             // the last survey, the answers and the highlighted dip: where they lead, into G.d
+static int  gp_percent(void);           // how far a job without a graph is
+static int  gp_cal_begun(void);         // a calibration is being written
+static int  gp_cal_save(void);          // ... and is made the one in use. 1: done
 
 //------------------------------------------------------------------------------
 // Fixed lines that more than one step shows
@@ -45,6 +50,7 @@ static uint8_t gp_crumb_found(void);    // the step + 1 the last run stopped in,
 #define GD_NOT_SAVED "?o?cNot saved. Your earlier guide calibration is still in use.\n?o?CNot saved. No guide calibration yet."
 #define GD_OHM75    "?z~SWR here is for 50 ohm. Reference is set to 75."
 #define GD_REGION   "%~Band names for: $r. Change in Settings."
+#define GD_NO_ADAPT "?e!No adapter was fitted: the pins may not have touched."
 #define GD_NUMBERS  "Dip $f, target $t. SWR at the target $S.\n?b^through the cable: the real figure is worse"
 #define GD_STOP_NEXT "Press BACK and try once more. If it stops again, photograph this screen."
 
@@ -127,6 +133,11 @@ static const gd_row_t gd_r_recal[] GD_RO = {
   {"Calibrate again", NULL, GD_TO_RECAL, 0, 0, 0, 0, 0},
   {"Done", NULL, GD_TO_HOME, 0, 0, 0, 0, 0},
 };
+static const gd_row_t gd_r_parts[] GD_RO = {
+  {"Calibrate again", NULL, GD_TO_RECAL, 0, 0, 0, 0, 0},
+  {"Keep it all the same", NULL, GD_TO_KEEP, GD_R_ARM, 'o', 0, 0, 0},
+  {"Done", NULL, GD_TO_HOME, 0, 0, 0, 0, 0},
+};
 static const gd_row_t gd_r_t0[] GD_RO = {
   {"Carry on: $T, cuts so far: $Q", NULL, GD_TO_GATE, 0, 'r', GD_SET_RESUME, 1, 0},
   {"Start a new run", NULL, GD_T1, GD_R_ARM, 'r', 0, 0, 0},
@@ -206,7 +217,7 @@ static const gd_row_t gd_r_rough[] GD_RO = {
 // Steps
 //------------------------------------------------------------------------------
 #define GD_ROWS(a) .n_rows = (uint8_t)(sizeof a / sizeof a[0]), .rows = a
-#define GD_RESULT_I  .kind = GD_CARD, .flags = GD_F_DATA | GD_F_RESULT | GD_F_WARN, .back = GD_I3
+#define GD_RESULT_I  .kind = GD_CARD, .flags = GD_F_DATA | GD_F_RESULT | GD_F_WARN, .back = GD_I5
 #define GD_ADVICE(f) .kind = GD_GRAPH, .flags = GD_F_DATA | GD_F_RESULT | GD_F_TARGET | (f), .back = GD_T4
 #define GD_TOUCHED(f) .kind = GD_CARD, .flags = GD_F_DATA | GD_F_RESULT | (f), .back = GD_T8, .key = "CARRY ON", .key_next = GD_TO_RESULT, .key_flags = GD_R_REDO
 
@@ -258,15 +269,15 @@ static const char gd_b_i3[] GD_RO =
   "?s*Stopped. Nothing was saved.";
 static const char gd_b_i5[] GD_RO =
   "?WEach dip is a frequency the antenna is tuned for. Click = next dip. Hold right = look closer.\n"
-  "?wThis is the raw reading, 100 MHz to 6 GHz: nothing corrects it yet. It shows that the tester measures, not what the antenna does.";
+  "?wNo dip here that can be named. Hold right = what that means.";
 static const char gd_b_i5z[] GD_RO =
   "*$f\n^$R\n?d^2:1 WIDTH $l\n?x^echo of $E";
 static const char gd_b_i7[] GD_RO =
-  "?q+$C\n?q^$F\n?QAt $M usually: $U\n?p^Could also be: $A\n"
+  "?q+$C\n?q^$F\n?QAt $M usually: $U\n?p^Could also be: $A\n" GD_NO_ADAPT "\n"
   "*$R|$b\n?d^2:1 WIDTH $l\n?h^No dip seen from 5 to 6 GHz\n"
   "?n~$N\n" GD_OHM75 "\n~A good SWR shows where it is tuned, not how well it sends.\n" GD_REGION;
 static const char gd_b_i7w[] GD_RO =
-  GD_PIN "\nAt $M usually: $U\n*$R|$b\n"
+  GD_PIN "\n" GD_NO_ADAPT "\nAt $M usually: $U\n*$R|$b\n"
   "A dip this shallow can mean a poor antenna, a wrong or loose adapter, or an antenna made for TV sockets (75 ohm).\n" GD_OHM75 "\n" GD_REGION;
 static const char gd_b_i8a[] GD_RO =
   GD_PIN "\nFrom 100 MHz to 6 GHz nearly all of the signal came back.\n"
@@ -299,10 +310,15 @@ static const char gd_b_i8h[] GD_RO =
   "The antenna was not judged.";
 static const char gd_b_i8i[] GD_RO =
   "The calibration was only just made and still does not fit. One of the three parts was the wrong one, sat loose, or is damaged.\n"
-  "Read the stamps: O, S, L. Screw each one fully home.\n" GD_NOT_SAVED;
+  "Read the stamps: O, S, L. Screw each one fully home.\n" GD_NOT_SAVED "\n"
+  "?oWas PORT 1 empty for the last reading? If it was, and this comes up again, keep it and see what it shows.";
 static const char gd_b_i8j[] GD_RO =
   "The dips from $f up are evenly spaced echoes of one main dip. Their spacing puts that main dip below 100 MHz, where the guide cannot look.\n"
   "It is probably an antenna for FM radio, CB or shortwave. For those, use Antenna Check on the main menu.";
+static const char gd_b_i8k[] GD_RO =
+  "Near $f less comes back (SWR $s), but the curve has no dip there that one band could be read from.\n"
+  "An antenna for many bands at once reads like this. So does a long thin cable, or an antenna tuned just outside 100 MHz to 6 GHz.\n"
+  "Is it screwed on directly? Then look at the graph: the parts of the curve under the SWR 2 line are where it works.";
 static const char gd_b_t0[] GD_RO =
   "Cutters or a file, and a ruler with millimetres.\n"
   "The antenna on its real mount, with its ground. Tuned loose on a table, it comes out the wrong length.\n"
@@ -419,8 +435,8 @@ static const char gd_b_x_batt[] GD_RO =
   "Battery too low to calibrate. Nothing was changed.\n"
   "Charge the tester, then calibrate. Measuring with a calibration that is already stored still works.";
 static const char gd_b_x_niy[] GD_RO =
-  "This build shows the screens of the Antenna Guide, so that their wording can be checked. It does not measure yet.\n"
-  "Nothing was measured and nothing was saved.\n"
+  "This part of the Antenna Guide is not built yet.\n"
+  "What is this antenna works.\nNothing was measured and nothing was saved.\n"
   "The tester's other screens work as before.";
 
 static const gd_step_t gd_steps[GD_STEPS] GD_RO = {
@@ -497,9 +513,9 @@ static const gd_step_t gd_steps[GD_STEPS] GD_RO = {
   [GD_I8H] = {.name = "I8h", GD_RESULT_I, .head = "CALIBRATE AGAIN",
     .body = gd_b_i8h,
     GD_ROWS(gd_r_recal)},
-  [GD_I8I] = {.name = "I8i", GD_RESULT_I, .ask = "Check the three parts",
+  [GD_I8I] = {.name = "I8i", .kind = GD_CARD, .flags = GD_F_DATA | GD_F_RESULT | GD_F_WARN, .back = GD_TO_PREV, .ask = "Check the three parts",
     .body = gd_b_i8i,
-    GD_ROWS(gd_r_recal)},
+    GD_ROWS(gd_r_parts)},
   [GD_I8J] = {.name = "I8j", GD_RESULT_I, .head = "BELOW 100 MHz",
     .body = gd_b_i8j,
     GD_ROWS(gd_r_again)},
@@ -609,6 +625,10 @@ static const gd_step_t gd_steps[GD_STEPS] GD_RO = {
   // Stops and refusals
   [GD_X_STOPPED] = {.name = "X_stopped", .kind = GD_CARD, .flags = GD_F_DATA | GD_F_RESULT | GD_F_WARN, .back = GD_TO_PREV, .head = "STOPPED $k",
     .body = gd_b_x_stopped},
+  // (Placed last in the list of steps, so that no other step's number in a result code changed)
+  [GD_I8K] = {.name = "I8k", GD_RESULT_I, .head = "NO SINGLE DIP",
+    .body = gd_b_i8k,
+    GD_ROWS(gd_r_again)},
   // (Stands in for the screen of rule 6b, which the port will draw with its own text call)
   [GD_X_HALT] = {.name = "X_guide_stopped", .kind = GD_CARD, .flags = GD_F_DATA | GD_F_WARN, .back = GD_TO_NOWHERE, .ask = "GUIDE STOPPED",
     .body = gd_b_x_halt},
@@ -629,7 +649,7 @@ static const char gd_help_page[] GD_RO =
   "Or tap a row to highlight it, and tap the highlighted row to choose. While the guide measures, tap anywhere to stop it.";
 
 // What the verdict calls a band: the frequency first, then what uses it (plan D5). The classifier
-// that picks one is not written yet; the names are here so that they can be read on the contact sheets.
+// that picks one is dt_guide_math.c, whose rows (dt_guide_tab.h) are in this order.
 typedef struct { const char *band, *use; } gd_family_t;
 static const gd_family_t gd_families[] GD_RO = {
   {"118-137 MHz", "aircraft radio"},
@@ -652,6 +672,7 @@ static const gd_family_t gd_families[] GD_RO = {
   {"2.4 GHz", "WiFi, Bluetooth"},
   {"3.5 GHz", "5G, CBRS"},
   {"5 GHz", "WiFi, video links"},
+  {"477 MHz", "UHF CB radio"},
 };
 #define GD_FAMILIES ((int)(sizeof gd_families / sizeof gd_families[0]))
 enum { GD_FAM_868 = 11, GD_FAM_915 = 12 };
@@ -671,8 +692,10 @@ static struct {
   uint8_t flow, from_verdict, seen_need, stopped;
   uint8_t resumed, recheck;                                    // a stored run is carried on; the connector is looked at once more
   uint8_t adapter, shape, kind, coil, cable, length, touch;    // the answers, and what the touch test last read (1 QUIET, 2 NOT QUIET)
+  uint8_t conn;                                                // the connector as it was answered: the row + 1
   uint8_t cal, cal_part, cal_run;                              // a guide calibration exists; the part being measured; one is being made
-  uint8_t raw;                                                 // G.d is a job's raw reading: only the graph and STOPPED show it
+  uint8_t cal_warn, cal_new;                                   // what the last part reads like instead (dt_screens.h); no survey has fitted the calibration yet
+  uint8_t partial;                                             // G.d is a job's that is not over: only the graph and STOPPED show it
   uint8_t from[GD_STEPS], sel_of[GD_STEPS];                    // the step each was reached from, and the row that was highlighted there
   uint8_t way_of[GD_STEPS];                                    // ... and which flow that was in (GD_WAY_...), for BACK to put back
   struct { uint8_t have, kind, coil, n_cuts; uint32_t target_khz; } run;   // the stored tuning run: nothing stores or loads one yet
@@ -684,6 +707,7 @@ static struct {
   const char *pad_err;
   gd_data_t d;
   gd_view_t v;
+  char prog[24];                                               // the line that says how far a job without a graph is (made as it is drawn)
   uint8_t fresh;                                               // the step has changed and its screen is not on the panel yet
   systime_t drawn;                                             // when it came to be
 #ifdef DT_GUIDE_TEST
@@ -745,7 +769,7 @@ static GD_FN uint32_t gd_conds(void) {
   if (G.run.have) c |= GD_COND('r');
   if (dt_itu == DT_ITU_R3) c |= GD_COND('u');
   if (G.from_verdict) c |= GD_COND('v');
-  if (G.raw && d->have) c |= GD_COND('w');
+  if (d->have && !d->n_dips) c |= GD_COND('w');
   if (gp_crumb_found()) c |= GD_COND('k');
   if (DT_CFG_FLAGS & DT_FLAG_Z75) c |= GD_COND('z');
   if (d->have) {
@@ -756,15 +780,29 @@ static GD_FN uint32_t gd_conds(void) {
     if (gd_foreign()) c |= GD_COND('n');
     if (d->also < GD_FAMILIES) c |= GD_COND('p');
     if (d->conf != GD_CONF_NONE) c |= GD_COND('q');
+    if (d->notes & GD_N_NO_5G) c |= GD_COND('h');
+    if ((d->notes & GD_N_LENGTH) && !G.length) c |= GD_COND('y');
   }
 #ifdef DT_GUIDE_TEST
-  c |= G.test.cond;                               // h and y: what only code not written yet can find (and k, for the sheets)
+  c |= G.test.cond;                               // h, y and k, for the sheets
 #endif
   return c;
 }
 static GD_FN int gd_is(uint32_t conds, uint8_t when) {
   if (!when) return 1;
   return (when & 32) ? (conds & GD_COND(when)) != 0 : (conds & GD_COND(when)) == 0;
+}
+
+// The port measures, and no made-up measurement of the simulator's stands in for it
+static GD_FN int gd_live(void) {
+#ifdef DT_GUIDE_TEST
+  if (G.test.on) return 0;
+#endif
+  return gp_measures();
+}
+// A row that leads to a part that is not built. On the guide's first screen Tune an antenna stays, and says so.
+static GD_FN int gd_unbuilt(uint8_t step, const gd_row_t *r) {
+  return gd_live() && (r->next == GD_X_NIY || r->next == GD_T8 || (r->next == GD_TO_TUNE && step != GD_G0));
 }
 
 // The rows of step `step` that are shown now, into G.v
@@ -778,13 +816,17 @@ static GD_FN void gd_rows(uint8_t step) {
       if (i > GD_T2_PRESETS) break;
       r = &gd_r_t2[gd_t2_order[dt_itu == DT_ITU_R1 ? 0 : dt_itu == DT_ITU_R3 ? 2 : 1][i]];
     }
-    if (gd_is(c, r->when)) G.v.row[G.v.n_rows++] = r;
+    if (gd_is(c, r->when) && !gd_unbuilt(step, r)) G.v.row[G.v.n_rows++] = r;
   }
 }
 
+// The steps besides the graph on which a job runs: the calibration's, and the one that takes the antenna off
+static GD_FN int gd_on_card(void) { return G.step == GD_C_PART || G.step == GD_C_EMPTY || G.step == GD_I8A; }
 static GD_FN int gd_busy(void) {
+  if (gd_on_card()) return gd_live() && G.d.have && G.d.phase != GD_PH_READY;
   return gd_steps[G.step].kind == GD_GRAPH && !(gd_steps[G.step].flags & GD_F_LIVE) && G.d.have && G.d.phase != GD_PH_READY;
 }
+static GD_FN uint8_t gd_attach(void);
 
 // The one place a step changes (plan D8). A measurement that is running ends here, RF goes off and
 // averaging back to automatic (gp_stop).
@@ -797,9 +839,10 @@ static GD_FN void gd_set_step(uint8_t step, uint8_t how) {
     step = st->skip_to;
   }
   if (step >= GD_STEPS) step = GD_G0;
-  if ((gd_steps[step].flags & GD_F_DATA) && !G.d.have) step = GD_X_NIY;   // nothing measured: no screen with a figure
-  if ((gd_steps[step].flags & GD_F_DATA) && G.raw && step != GD_I5 && step != GD_X_STOPPED) step = GD_X_NIY;   // nor one that would read a raw trace
-  if (G.raw && G.step == GD_X_STOPPED && step != GD_X_STOPPED) { G.d.have = 0; G.raw = 0; }   // what a stopped job left is gone with its screen
+  // Nothing measured, or not to its end: no screen with a figure. (A calibration takes the place of
+  // the survey before it: BACK from there is to where the antenna is screwed on.)
+  if ((gd_steps[step].flags & GD_F_DATA) && (!G.d.have || (G.partial && step != GD_I5 && step != GD_X_STOPPED))) step = gp_measures() ? gd_attach() : GD_X_NIY;
+  if (G.partial && G.step == GD_X_STOPPED && step != GD_X_STOPPED) { G.d.have = 0; G.partial = 0; }   // what a stopped job left is gone with its screen
   if (how == GD_FWD && step != G.step) {
     G.from[step] = G.step >= GD_I1A && G.step <= GD_I1X ? GD_I1 : G.step;   // BACK passes over a card about an adapter
     G.sel_of[G.step] = G.sel;
@@ -813,7 +856,8 @@ static GD_FN void gd_set_step(uint8_t step, uint8_t how) {
   if (step == GD_I0 || step == GD_T0) G.seen_need = 1;
   if (step == GD_T8_QUIET) G.touch = 1;
   if (step == GD_T8_NOT_QUIET) G.touch = 2;
-  if (step != GD_C_PART && step != GD_C_EMPTY && step != GD_X_STOPPED && step != GD_I8I) G.cal_run = 0;
+  if (step != GD_C_PART && step != GD_C_EMPTY && step != GD_X_STOPPED && step != GD_X_USB && step != GD_X_BATT && step != GD_I8I) G.cal_run = 0;
+  if (step != GD_C_PART) G.cal_warn = 0;
   G.step = step;
   G.armed = 0;
   gd_rows(step);
@@ -833,8 +877,9 @@ static GD_FN void gd_set_step(uint8_t step, uint8_t how) {
 // Where the last measurement leads from here
 static GD_FN uint8_t gd_result(uint8_t how) {
   if (how == GD_BACK) return G.d.result;                       // back to the advice or the verdict
+  if (gd_live() && G.d.have && !G.partial && G.step >= GD_I5) gp_judge();   // the dip that is highlighted, and the answers as they are now
   switch (G.step) {
-    case GD_I3:  return G.d.n_dips ? GD_I5 : G.d.result;
+    case GD_I3:  return GD_I5;                                 // the graph, also when it shows no dip
     case GD_I5Z: return (gd_conds() & GD_COND('y')) ? GD_I6 : G.d.result;
     case GD_I8A:
     case GD_T8:  return G.d.result2;
@@ -849,8 +894,7 @@ static GD_FN uint8_t gd_attach(void) {
 // The calibration if there is none yet, then on with what was begun
 static GD_FN uint8_t gd_gate(void) {
   if (G.cal) return gd_attach();
-  if (gp_measures()) return gd_attach();                       // until there is a calibration to make (M2): on to the raw survey
-  G.cal_part = 0; G.cal_run = 1;
+  G.cal_part = 0; G.cal_run = 1; G.cal_warn = 0;
   return GD_C_PART;
 }
 
@@ -867,10 +911,11 @@ static GD_FN void gd_goto(uint8_t to, uint8_t how) {
       break;
     case GD_TO_IDENTIFY:
       G.flow = GD_FLOW_IDENTIFY; G.from_verdict = 0;
-      G.adapter = G.shape = G.length = G.touch = G.recheck = 0;
+      G.adapter = G.conn = G.shape = G.length = G.touch = G.recheck = 0;
       to = GD_I0;
       break;
     case GD_TO_TUNE:
+      if (gd_live()) { to = GD_X_NIY; break; }                 // before a question is asked, not after the last
       G.from_verdict = G.step == GD_I7;
       G.flow = GD_FLOW_TUNE;
       G.kind = G.coil = G.cable = G.touch = G.resumed = 0;
@@ -888,7 +933,14 @@ static GD_FN void gd_goto(uint8_t to, uint8_t how) {
     case GD_TO_ASKED:       to = G.resumed ? GD_T0 : G.kind == GD_KIND_SLIDE ? GD_T2 : G.coil ? GD_T3A : GD_T3; how = GD_BACK; break;
     case GD_TO_GATE:        to = gd_gate(); break;
     case GD_TO_ATTACH:      to = gd_attach(); break;
-    case GD_TO_RECAL:       G.cal_part = 0; G.cal_run = 1; to = GD_C_PART; break;
+    case GD_TO_RECAL:       G.cal_part = 0; G.cal_run = 1; G.cal_warn = 0; to = GD_C_PART; break;
+    case GD_TO_KEEP:                                           // the empty port did not read as one, and the calibration is wanted all the same
+      if (gp_cal_save() == 1) { G.d.have = 0; to = gd_attach(); break; }
+      G.d.stop_code = GD_STOP_FLASH; G.partial = 1;
+      G.cal_part = 0; G.cal_run = 1;                           // BACK from there is to make another
+      gd_set_step(GD_X_STOPPED, GD_FWD);
+      G.from[GD_X_STOPPED] = GD_C_PART;
+      return;
     case GD_TO_RESULT:      to = gd_result(how); break;
   }
   gd_set_step(to, how);
@@ -897,19 +949,46 @@ static GD_FN void gd_goto(uint8_t to, uint8_t how) {
 // A job of the port ended by itself, not by a press or a tap: to the screen that says why. BACK
 // from there leads to where the measurement was started. Nothing of the job is kept.
 static GD_FN void gd_job_ended(uint8_t to, uint8_t code) {
-  uint8_t origin = G.step == GD_I5 ? GD_I3 : GD_T4;
+  uint8_t origin = G.step == GD_C_PART || G.step == GD_C_EMPTY ? G.step : G.step == GD_T5 ? GD_T4 : GD_I3;
   G.d.phase = GD_PH_READY;
   G.d.trace_n = 0;
   G.d.stop_code = code;
-  if (to != GD_X_STOPPED) { G.d.have = 0; G.raw = 0; }
+  G.partial = 1;
+  if (to != GD_X_STOPPED) { G.d.have = 0; G.partial = 0; }
   gd_set_step(to, GD_FWD);
   G.from[to] = origin;
 }
 
-// Everything that would measure comes through here. One measurement is built: the survey that
-// follows "Screw it on PORT 1", on the raw signal, as a job of the port, and only where the port
-// measures. Every other one still leads to "Not in this build yet", or in the simulator to the
-// step after it with a made-up measurement in G.d.
+// A job of the port is done, its signal off. The graph says READY; its highlight is the dip a verdict would be about.
+static GD_FN void gd_survey_done(void) {
+  G.partial = 0;
+  G.sel = G.d.dip_sel;
+  G.fresh = 1;                                                 // (a tap that was meant to stop it does not answer the next screen)
+}
+// One part of the calibration is in flash; warn: what it reads like instead of itself
+static GD_FN void gd_next_part(void) {
+  G.cal_warn = 0;
+  G.fresh = 1;
+  U.dirty = true;
+  if (G.cal_part < 2) G.cal_part++;
+  else gd_goto(GD_C_EMPTY, GD_FWD);
+}
+static GD_FN void gd_part_done(uint8_t warn) {
+  G.d.have = 0; G.partial = 0;
+  if (warn) { G.cal_warn = warn; G.fresh = 1; U.dirty = true; return; }
+  gd_next_part();
+}
+// PORT 1 empty: it reads as it should, and the calibration is stored; or it does not, and nothing was saved
+static GD_FN void gd_empty_done(int ok) {
+  G.partial = 0;
+  if (ok) { G.d.have = 0; G.cal_new = 1; gd_goto(GD_TO_ATTACH, GD_FWD); return; }
+  gd_set_step(GD_I8I, GD_FWD);
+}
+
+// Everything that would measure comes through here: the three parts and the empty port, the survey
+// that follows "Screw it on PORT 1", and the reading with the antenna off, each as a job of the
+// port. Those of tuning lead to "Not in this build yet", or in the simulator to the step after it
+// with a made-up measurement in G.d.
 static GD_FN void gd_measure(uint8_t next, uint8_t flags) {
   if (gd_usb_refuses()) { gd_set_step(GD_X_USB, GD_FWD); return; }
   if ((flags & GD_R_CAL) && gd_batt_low()) { gd_set_step(GD_X_BATT, GD_FWD); return; }
@@ -921,15 +1000,25 @@ static GD_FN void gd_measure(uint8_t next, uint8_t flags) {
     return;
   }
 #endif
+  if (gp_measures() && (G.step == GD_C_PART || G.step == GD_C_EMPTY)) {
+    if (!gp_cal_begun() && (G.step == GD_C_EMPTY || G.cal_part)) { gd_goto(GD_TO_RECAL, GD_BACK); return; }   // (the console's erase came in between)
+    memset(&G.d, 0, sizeof G.d);                               // the survey before it was made with another calibration
+    G.d.have = 1; G.d.phase = GD_PH_HANDS_OFF;
+    G.partial = 1; G.cal_warn = G.stopped = 0;
+    gp_start(G.step == GD_C_PART ? GD_JOB_CAL : GD_JOB_EMPTY);
+    return;
+  }
+  if (gp_measures() && (G.step == GD_I3 || G.step == GD_I8A) && !G.cal) { gd_goto(GD_TO_GATE, GD_FWD); return; }
   if (gp_measures() && G.step == GD_I3) {
     memset(&G.d, 0, sizeof G.d);
     G.d.have = 1; G.d.phase = GD_PH_HANDS_OFF;
-    G.raw = 1;
+    G.partial = 1;
     gd_set_step(GD_I5, GD_FWD);
     if (G.step == GD_I5) gp_start(GD_JOB_SURVEY);
-    else { G.d.have = 0; G.raw = 0; }
+    else { G.d.have = 0; G.partial = 0; }
     return;
   }
+  if (gp_measures() && G.step == GD_I8A) { G.stopped = 0; gp_start(GD_JOB_PIN); return; }   // (the survey stays in G.d: it is what this is compared with)
   gd_set_step(GD_X_NIY, GD_FWD);
 }
 
@@ -938,6 +1027,14 @@ static GD_FN void gd_measure(uint8_t next, uint8_t flags) {
 static GD_FN void gd_cancel(void) {
   uint8_t to = G.step == GD_I5 ? GD_I3 : GD_T4;
   G.d.phase = GD_PH_READY;
+  if (gd_on_card()) {                                          // begun on the screen it ran on
+    gp_stop();
+    if (G.step != GD_I8A) { G.d.have = 0; G.partial = 0; }
+    G.stopped = 1;
+    U.dirty = true;
+    return;
+  }
+  G.partial = 0;
   G.d.have = 0;
   G.stopped = 1;
   gd_set_step(to, GD_BACK);
@@ -989,15 +1086,17 @@ static GD_API void gd_choose(void) {
   const gd_step_t *st = &gd_steps[G.step];
   uint8_t next = st->key_next, flags = st->key_flags;
   if (gd_busy()) { gd_cancel(); return; }
-  if (G.raw && G.step == GD_I5) { gd_set_step(GD_X_NIY, GD_FWD); return; }   // nothing looks closer at a raw trace yet
+  if (G.step == GD_C_PART && G.cal_warn == 4) { G.cal_part = G.cal_warn = 0; U.dirty = true; return; }   // REDO OPEN: the screen asks for it, MEASURE reads it
   if (st->kind == GD_PAD) { gd_pad_press(G.pad_key); return; }
   if (G.step == GD_T3A && G.amount_step == 10) { G.amount_step = 1; U.dirty = true; return; }   // the tens are set: now the ones
   if (G.v.n_rows) {
     const gd_row_t *r = G.v.row[G.sel < G.v.n_rows ? G.sel : 0];
     if ((r->flags & GD_R_ARM) && G.armed != G.sel + 1) { G.armed = (uint8_t)(G.sel + 1); U.dirty = true; return; }
     gd_record(r);
+    if (G.step == GD_I1) G.conn = (uint8_t)(G.sel + 1);         // (its rows are in the order the classifier counts connectors in)
     next = r->next; flags = r->flags;
   } else if (!st->key) return;
+  if (G.step == GD_I5 && !G.d.n_dips) next = GD_TO_RESULT;     // nothing to look closer at: what that means
   if (st->flags & GD_F_TABLE) G.d.dip_sel = G.sel;
   if (flags & GD_R_MEAS) gd_measure(next, flags);
   else gd_goto(next, (flags & GD_R_REDO) ? GD_BACK : GD_FWD);
@@ -1006,7 +1105,7 @@ static GD_API void gd_choose(void) {
 static GD_API void gd_back(void) {
   const gd_step_t *st = &gd_steps[G.step];
   if (gd_busy()) { gd_cancel(); return; }
-  if (G.step == GD_C_PART && G.cal_part) { G.cal_part--; U.dirty = true; return; }
+  if (G.step == GD_C_PART && G.cal_part) { G.cal_part--; G.cal_warn = G.stopped = 0; U.dirty = true; return; }
   if (G.step == GD_T3A && G.amount_step == 1) { G.amount_step = 10; U.dirty = true; return; }
   if (st->flags & GD_F_LIVE) { gd_choose(); return; }          // the live view ends the same way on a click, a hold or DONE
   gd_goto(st->back, GD_BACK);
@@ -1041,6 +1140,7 @@ static GD_API void gd_key(int k) {
   if (k == 0) { gd_back(); return; }
   if (st->kind == GD_PAD) { if (k == last) gd_pad_press(GD_PAD_OK); return; }
   if (k == last) { gd_choose(); return; }
+  if (st->kind == GD_CALSTEP) { if (G.cal_warn && k == 1) gd_next_part(); return; }      // IGNORE: the check can be wrong, and the person has the part in hand
   gd_move(k == 1 ? -1 : 1);                                    // BACK, up or less, down or more, the main key
 }
 
@@ -1082,7 +1182,7 @@ static GD_API void gd_drawn(void) {
 
 // Leaving the guide for another screen (not for its help page): as gd_set_step(), a measurement ends
 static GD_API void gd_leave(void) {
-  if (gp_own(0) || G.raw) { G.d.have = 0; G.raw = 0; }         // a job cut short leaves nothing, and a raw trace is for its own screen
+  if (gp_own(0) || G.partial) { G.d.have = 0; G.partial = 0; } // a job cut short leaves nothing
   G.d.phase = GD_PH_READY;
   G.stopped = 0;
 }
@@ -1113,7 +1213,14 @@ static GD_API void gd_model(void) {
   v->busy = (uint8_t)gd_busy();
   v->adapter = G.adapter;
   v->banner = gd_banner();
+  if (gd_on_card() && v->busy) {                               // a job without a graph: how far it is
+    char *p = G.prog;
+    if (d->phase == GD_PH_HANDS_OFF) { strcpy(p, "HANDS OFF "); p[10] = (char)('0' + d->count % 10); p[11] = 0; }
+    else { strcpy(p, "MEASURING "); p = dt_fmt_uint(p + 10, (uint32_t)gp_percent()); strcpy(p, " %"); }
+    v->banner = G.prog;
+  } else if (gd_on_card() && G.stopped) v->banner = "Stopped. Press MEASURE to read it again.";
   v->fam_band = v->fam_use = v->also_band = v->also_use = "";
+  if (d->have && d->family >= GD_FAMILIES) v->fam_use = "nothing that the guide has a name for";
   if (d->have && d->family < GD_FAMILIES) { v->fam_band = gd_families[d->family].band; v->fam_use = gd_families[d->family].use; }
   if (d->have && d->also < GD_FAMILIES) { v->also_band = gd_families[d->also].band; v->also_use = gd_families[d->also].use; }
   v->region = gd_region_name();
@@ -1140,20 +1247,23 @@ static GD_API void gd_model(void) {
   if (G.test.crumb) v->crumb = G.test.crumb;
 #endif
   if (G.step == GD_X_HALT) { M.keys[0] = NULL; return; }
-  if (v->busy)                      dt_set_keys("STOP", NULL, NULL, NULL);
+  if (v->busy && st->kind != GD_CALSTEP) dt_set_keys("STOP", NULL, NULL, NULL);
   else if (st->flags & GD_F_LIVE)   dt_set_keys("DONE", NULL, NULL, NULL);
   else if (st->kind == GD_CALSTEP) {
     M.screen = DT_SCR_CAL_STEP; M.cal_name = "ANTENNA GUIDE";
     M.cal_step = G.cal_part; M.cal_done_mask = (uint8_t)((1 << G.cal_part) - 1);
 #ifdef DT_GUIDE_TEST
-    M.cal_warn = G.test.cal_warn;
+    if (G.test.on) G.cal_warn = G.test.cal_warn;
 #endif
-    M.key_wide_last = 1;
-    dt_set_keys("BACK", M.cal_warn ? "MEASURE AGAIN" : "MEASURE", NULL, NULL);
+    M.cal_warn = G.cal_warn; M.cal_busy = v->busy;
+    if (v->busy) dt_set_keys("STOP", NULL, NULL, NULL);
+    else if (M.cal_warn) dt_set_keys("BACK", "IGNORE", M.cal_warn == 4 ? "REDO OPEN" : "MEASURE", NULL);
+    else { M.key_wide_last = 1; dt_set_keys("BACK", "MEASURE", NULL, NULL); }
   }
   else if (st->kind == GD_AMOUNT)   dt_set_keys("BACK", DT_KEY_DOWN, DT_KEY_UP, G.step == GD_T3A && G.amount_step == 10 ? "NEXT" : st->key);
   else if (st->kind == GD_PAD)      { M.key_wide_last = 1; dt_set_keys("BACK", "OK", NULL, NULL); }
   else if (v->n_rows)               dt_set_keys(G.step == GD_G0 ? "MENU" : "BACK", "UP", "DOWN", "OK");
+  else if ((st->flags & GD_F_TABLE) && !d->n_dips) { M.key_wide_last = 1; dt_set_keys("BACK", "WHAT IS IT", NULL, NULL); }
   else if (st->flags & GD_F_TABLE)  dt_set_keys("BACK", "UP", "DOWN", st->key);
   else if (st->key)                 { M.key_wide_last = 1; dt_set_keys("BACK", st->key, NULL, NULL); }
   else                              dt_set_keys("BACK", NULL, NULL, NULL);
@@ -1172,7 +1282,7 @@ static void gd_test_enter(uint8_t step, const gd_data_t *d, const gd_test_t *t) 
   G.cal = G.test.cal;
   G.run.have = G.test.run_khz != 0; G.run.kind = G.test.run_kind; G.run.coil = 0; G.run.n_cuts = G.test.run_cuts; G.run.target_khz = G.test.run_khz;
   if (d) { G.d = *d; G.d.have = 1; } else memset(&G.d, 0, sizeof G.d);
-  G.raw = 0;
+  G.partial = 0;
   if (step >= GD_STEPS) return;
   if (U.view != V_GUIDE) dt_go(V_GUIDE, 0);
   gd_set_step(step, GD_FWD);

@@ -3874,7 +3874,7 @@ static void t_doc(const char *doc_file, const char *names_file)
     }
     fclose(f);
     CHECK(n >= 20 && !differ, "%d names there, %d of them not the table's row of the same number", n, differ);
-    CHECK(n == GM_FAMILY_COUNT - 1, "the table has one band more than the guide's list of names (%d against %d): 477 MHz, which nothing shows yet", GM_FAMILY_COUNT, n);
+    CHECK(n == GM_FAMILY_COUNT, "the table has %d bands, the guide's list of names %d", GM_FAMILY_COUNT, n);
   }
   end();
 

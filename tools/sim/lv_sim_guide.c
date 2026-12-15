@@ -571,7 +571,7 @@ typedef struct { const char *ctx, *from, *pick, *to, *back, *rec; } g_way_t;
 #define G_T6_REACHED "T6_on_target|T6_right_length|T6_too_short|T6_good_enough|T6_close_as_it_gets|T6_on_frequency"
 #define G_T6_ALL     G_T6_CUTS "|" G_T6_SLIDES "|T6_calibrate_again|" G_T6_RETRY "|" G_T6_REACHED
 #define G_T8_READ    "T8_quiet|T8_not_quiet|T8_cannot_tell|T8_no_steady_dip"
-#define G_I8_AGAIN   "I8c|I8d|I8e|I8f|I8g|I8j"
+#define G_I8_AGAIN   "I8c|I8d|I8e|I8f|I8g|I8j|I8k"
 #define G_ADAPTERS   "I1_hole_thread|I1_pin_thread|I1_other"
 static const g_way_t g_ways[] = {
   // The guide's first screen
@@ -621,7 +621,8 @@ static const g_way_t g_ways[] = {
   {"G/t", "C_empty", "=MEASURE", "T4", "T3", NULL},
   {"/1", "C_empty", "<BACK", "C", "", NULL},
   {"c/1", "I3", "=MEASURE", "I5", NULL, NULL},
-  {"c/0", "I3", "=MEASURE", "I8a", NULL, NULL},
+  {"c/0", "I3", "=MEASURE", "I5", NULL, NULL},
+  {"c/0", "I5", "=WHAT IS IT", "I8a", NULL, NULL},
   {"c/1", "I3", "<BACK", "I2", "", NULL},
   {"c/1", "I5", "=CLOSER", "I5_closeup", NULL, NULL},
   {"c/1", "I5", "<BACK", "I3", "", NULL},
@@ -643,7 +644,7 @@ static const g_way_t g_ways[] = {
   {"c/1", "I7w", "What SWR means", "HELP", NULL, NULL},
   {"c/1", "I7w", "Done", "G0", "", NULL},
   {"c/1", "I7|I7w", "<BACK", "I5_closeup", "", NULL},
-  {"ca/0", "I8a", "Unscrew only the antenna", "I8b", "I3", NULL},
+  {"ca/0", "I8a", "Unscrew only the antenna", "I8b", "I5", NULL},
   {"ca/0", "I8a", "Measure again", "I3", "I2", NULL},
   {"ca/0", "I8a", "Done", "G0", "", NULL},
   {"c/0", "I8b", "Fixed it: measure again", "I3", "I2", NULL},
@@ -653,7 +654,9 @@ static const g_way_t g_ways[] = {
   {"c/0", G_I8_AGAIN, "Done", "G0", "", NULL},
   {"c/0", "I8h|I8i", "Calibrate again", "C", NULL, NULL},
   {"c/0", "I8h|I8i", "Done", "G0", "", NULL},
-  {"c/0", "I8a|I8b|I8h|I8i|" G_I8_AGAIN, "<BACK", "I3", "", NULL},
+  {"co/0", "I8i", "Keep it all the same", "X_stopped", "C", NULL},   // (nothing to keep here: this build writes no calibration)
+  {"c/0", "I8a|I8b|I8h|" G_I8_AGAIN, "<BACK", "I5", "", NULL},
+  {"c/0", "I8i", "<BACK", "G0", "", NULL},
   // Tune an antenna
   {"c/t", "T0", "Start", "T1", NULL, NULL},
   {"cr/t", "T0", "Carry on", "T4", "T0", "kind=1,target=915000"},
@@ -1476,6 +1479,8 @@ static void g_identify_outcomes(void)
   scene(s, "I8i_check_parts_first", "The same with no earlier calibration", GD_I8I, &g_none, "o");
   gx = g_none; gx.dip_khz = 150000;
   scene(s, "I8j_below_100", "Evenly spaced dips whose main dip would be below 100 MHz", GD_I8J, &gx, "c");
+  gx = g_none; gx.dip_khz = 1800000; gx.swr100 = 190;
+  scene(s, "I8k_no_single_dip", "Much is taken in somewhere, with no dip of its own there", GD_I8K, &gx, "c");
 }
 
 static void g_tune_sheet(void)

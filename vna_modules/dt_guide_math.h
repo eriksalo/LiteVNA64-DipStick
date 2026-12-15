@@ -15,7 +15,7 @@
  * Every function that can refuse returns GM_OK or a GM_E_... and, when it
  * refuses, leaves everything its pointers lead to as it was.
  *
- * Nothing calls these from the guide's flow yet. Every threshold and every
+ * LITEVNA64/guide_port.c calls (a) to (c); (d) waits for tuning. Every threshold and every
  * band is a row of dt_guide_tab.h, and LITEVNA64/doc/guide-thresholds.md says
  * of each where its value comes from: most are still starting values.
  *

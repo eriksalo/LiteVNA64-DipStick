@@ -555,10 +555,10 @@ class CompileInACopy(unittest.TestCase):
         build = self.port / "build"
         build.mkdir()
         endings = (".bin", ".bin.sha256", ".elf", ".map")
-        mine = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-guide{ending}" for ending in endings]
-        without = [build / f"LiteVNA64_DipStick-V0.2-m0-REF1234-noguide{ending}" for ending in endings]
-        others = [build / "LiteVNA64_DipStick-V0.2-m0-REF5678-guide.bin", build / "LiteVNA64_Eraser-V0.2-m0-REF1234-eraser.bin",
-                  build / "LiteVNA64_DipStick-V0.2-m0-REF1234-fw.bin"]
+        mine = [build / f"LiteVNA64_DipStick-V0.2-m1-REF1234-guide{ending}" for ending in endings]
+        without = [build / f"LiteVNA64_DipStick-V0.2-m1-REF1234-noguide{ending}" for ending in endings]
+        others = [build / "LiteVNA64_DipStick-V0.2-m1-REF5678-guide.bin", build / "LiteVNA64_Eraser-V0.2-m1-REF1234-eraser.bin",
+                  build / "LiteVNA64_DipStick-V0.2-m1-REF1234-fw.bin"]
         for path in mine + without + others:
             path.write_bytes(b"from an earlier build")
         code, said = self.compile("REF1234-guide")

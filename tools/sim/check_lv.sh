@@ -10,9 +10,9 @@
 # the sanitizers (with them that would take minutes), and 2,000 others in the
 # build with them. The same sources with the Antenna Guide in them (GUIDE=1 of
 # compile.sh) have a script of their own, lv_sim_guide.c, with its own recorded
-# screens, and their own made-up presses. The guide's measurement job, which the
-# firmware does not run yet, is built in with -DGUIDE_MEASURES=1 and has its
-# script too, lv_sim_job.c, and made-up presses and faults against surveys that
+# screens, and their own made-up presses. The guide that measures, as the
+# firmware has it, is built with -DGUIDE_MEASURES=1 and has its script too,
+# lv_sim_job.c, and made-up presses and faults against surveys that
 # are running; the table of the survey's frequencies in the firmware is held to
 # the arithmetic it was made by. The script that works out the firmware's stack
 # bound is given made-up images (check_stack_bound.sh). The guide's maths
@@ -134,12 +134,12 @@ LIMIT=$PLAIN_LIMIT
 # another row highlighted at switch-on, so that build runs the guide's own script, lv_sim_guide.c.
 # DT_GUIDE_TEST adds the one test entry that puts a made-up measurement into the guide; the firmware
 # is never built with it. The script also compares LITEVNA64/doc/guide-headlines.md with the guide.
-# These builds are the guide that measures nothing, whatever GUIDE_MEASURES is in guide_port.c: the
-# day that is set to 1 for the firmware (M1), this check of the screens stays what it is.
-GUIDE_BASE="-DDT_GUIDE -DGOLDEN_MAX=320"
+# These builds are the guide that measures nothing, whatever GUIDE_MEASURES is in guide_port.c
+# (the firmware has 1): a check of the screens, each with a made-up measurement in it.
+GUIDE_BASE="-DDT_GUIDE -DGOLDEN_MAX=320 -ffp-contract=off -fno-math-errno"
 GUIDE_FLAGS="$GUIDE_BASE -DGUIDE_MEASURES=0"
 # shellcheck disable=SC2086
-build "LiteVNA 64 with the Antenna Guide" lv_sim_guide $LV_FLAGS $GUIDE_FLAGS -DDT_GUIDE_TEST $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+build "LiteVNA 64 with the Antenna Guide" lv_sim_guide $LV_FLAGS $GUIDE_FLAGS -DDT_GUIDE_TEST $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $MOD/dt_guide_math.c $LV/aether/font5x7.c
 run "LiteVNA 64 with the Antenna Guide" lv_sim_guide --check lv_guide_golden.txt
 # The list that run wrote for the contact sheets (lv_sheets.py): all six sheets, every screen saved.
 # A check that cannot run has not passed: no python3 here is a failure.
@@ -155,7 +155,7 @@ fi
 # jog levels and 10,000 with taps, then 500 of each from other seeds with the sanitizers
 SAN="-O2 -w"
 # shellcheck disable=SC2086
-build "LiteVNA 64 with the Antenna Guide, without the sanitizers" lv_sim_guide_fast $LV_FLAGS $GUIDE_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+build "LiteVNA 64 with the Antenna Guide, without the sanitizers" lv_sim_guide_fast $LV_FLAGS $GUIDE_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $MOD/dt_guide_math.c $LV/aether/font5x7.c
 SAN=$SAN_ON
 LIMIT=$FUZZ_LIMIT
 LOG=lv_sim_guide_fuzz
@@ -165,16 +165,15 @@ run "LiteVNA 64 with the Antenna Guide, 1000 more with the sanitizers" lv_sim_gu
 LOG=
 LIMIT=$PLAIN_LIMIT
 
-# The guide's measurement job (LITEVNA64/guide_port.c). The firmware is built with GUIDE_MEASURES 0
-# and measures nothing: the two builds above are that one. The same sources with -DGUIDE_MEASURES=1
-# run the job on the stand-in board: the script lv_sim_job.c with its own recorded screens, then
+# The guide as the firmware has it, measuring (LITEVNA64/guide_port.c, GUIDE_MEASURES 1), on the
+# stand-in board: calibration, survey and verdict in the script lv_sim_job.c with its own recorded screens, then
 # made-up presses, taps and faults against surveys that are running. 11,000 sequences of jog
 # levels and 11,000 with taps in a build without the sanitizers and without the test entry (the
 # run fails unless a survey was running in 20,000 of them), and 1,000 of each from other seeds in
 # the build with the sanitizers.
 JOB_FLAGS="$GUIDE_BASE -DGUIDE_MEASURES=1"
 # shellcheck disable=SC2086
-build "LiteVNA 64, the guide's measurement job" lv_sim_job $LV_FLAGS $JOB_FLAGS -DDT_GUIDE_TEST $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+build "LiteVNA 64, the guide's measurement job" lv_sim_job $LV_FLAGS $JOB_FLAGS -DDT_GUIDE_TEST $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $MOD/dt_guide_math.c $LV/aether/font5x7.c
 run "LiteVNA 64, the guide's measurement job" lv_sim_job --check lv_job_golden.txt
 # The survey's grid is a table in the firmware (LITEVNA64/guide_grid.h): it must be, number for
 # number, what the arithmetic of guide_port.c gives, which `lv_sim_job --grid` prints in the
@@ -189,7 +188,7 @@ else
 fi
 SAN="-O2 -w"
 # shellcheck disable=SC2086
-build "LiteVNA 64, the guide's measurement job, without the sanitizers" lv_sim_job_fast $LV_FLAGS $JOB_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $LV/aether/font5x7.c
+build "LiteVNA 64, the guide's measurement job, without the sanitizers" lv_sim_job_fast $LV_FLAGS $JOB_FLAGS $LV_LINK lv_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c $MOD/dt_guide_math.c $LV/aether/font5x7.c
 SAN=$SAN_ON
 LIMIT=$FUZZ_LIMIT
 LOG=lv_sim_job_fuzz

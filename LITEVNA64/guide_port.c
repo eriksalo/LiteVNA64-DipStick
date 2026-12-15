@@ -13,24 +13,28 @@
  *    due or the jog or the panel asks for attention, and goes back to the main
  *    loop;
  *  - the survey's grid and the trace the graph screen draws;
+ *  - the guide's own calibration, in two banks of flash, so that a new one never harms
+ *    the one in use;
+ *  - what a survey comes to: the maths of ../vna_modules/dt_guide_math.c, asked in the
+ *    plan's order, and its answer put into G.d for the screens;
  *  - the guide's part of flash: two wrappers that write nowhere else, and
  *    records that read as "none" after a power cut;
  *  - the USB and battery gates, the breadcrumb, and the screen GUIDE STOPPED.
  *
- * GUIDE_MEASURES, below, is 0: this build measures nothing. The jobs are
- * compiled, and run in the PC simulator (tools/sim), which sets it to 1.
+ * GUIDE_MEASURES, below, is 1: "What is this antenna" measures. Tuning is not
+ * built: its phases stop with G-07, and the guide does not lead to them.
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
 #ifdef DT_GUIDE
+#include "dt_guide_math.h"
 
 // THE SWITCH. 0: nothing in the guide measures, switches the signal on or writes to flash; what
 // would measure leads to "Not in this build yet", and the unit sweeps in the background on the
-// guide's screens as on the main menu. 1: the survey runs as a job, the guide owns the radio
-// while it is open, and the USB rule (section 3, rule 8) is in force. Setting it to 1 in the
-// firmware is the first act of M1 (plan, section 7), done by someone at the unit.
+// guide's screens as on the main menu. 1: the calibration and the survey run as jobs, the guide
+// owns the radio while it is open, and the USB rule (section 3, rule 8) is in force.
 #ifndef GUIDE_MEASURES
-#define GUIDE_MEASURES 0
+#define GUIDE_MEASURES 1
 #endif
 
 #ifdef __arm__
@@ -327,6 +331,103 @@ static GD_FN int gp_grid_check(const uint32_t *khz, int n) {
 }
 
 //------------------------------------------------------------------------------
+// The guide's calibration (D2): what OPEN, SHORT and LOAD read at every point of
+// the grid, as read, and what an empty PORT 1 reads, corrected with them, at
+// every eighth. The bank that is not in use is written; its header, which holds
+// a checksum of all the rest, is erased first and written last. So a calibration
+// that is stopped, fails or loses power leaves the one in use as it was. A bank
+// is read where it lies: none of it is copied to RAM.
+//
+//   sector 0        the header: a record as above, gp_cal_rec_t
+//   sectors 1 - 15  OPEN, SHORT, LOAD: five sectors each, of which this grid fills three
+//   sector 16       the empty port
+//------------------------------------------------------------------------------
+#define GP_STRIDE 8                                       // the empty port, the antenna-off check and the survey are compared at every eighth point
+#define GP_DEC ((GP_GRID_POINTS + GP_STRIDE - 1) / GP_STRIDE)
+#define GP_STD_BYTES ((uint32_t)(GP_GRID_POINTS * sizeof(gm_c_t)))
+#define GP_STD_ROOM ((GP_POINTS_MAX * 8 + LV_FLASH_SECTOR - 1) / LV_FLASH_SECTOR)        // sectors set aside for one part
+#define GP_STD_SECTORS ((GP_GRID_POINTS * 8 + LV_FLASH_SECTOR - 1) / LV_FLASH_SECTOR)    // ... and those it uses
+#define GP_CAL_MAGIC   0x4C434447u                        // "GDCL"
+#define GP_CAL_VERSION 1
+_Static_assert(sizeof(gm_c_t) == 8 && sizeof(gm_q_t) == 4, "a reading is two floats, one kept in 16 bits two halfwords");
+_Static_assert((2 + 3 * GP_STD_ROOM) * LV_FLASH_SECTOR <= LV_GUIDE_BANK_SIZE, "header, three parts and the empty port fit a bank");
+_Static_assert(GP_DEC * 4 <= LV_FLASH_SECTOR, "the empty port fits its sector");
+typedef struct { uint32_t data_sum, grid_sum; uint16_t points, stride, batt_mv; int16_t temp_mv; uint16_t rough[4]; } gp_cal_rec_t;
+_Static_assert(sizeof(gp_cal_rec_t) == 24, "the calibration's record is 24 bytes, with no gap in it");
+static struct {
+  uint32_t bank, build;                                   // the bank in use and the one being written, 0: none
+  uint16_t rough[4];                                      // of the one being written: points of each part whose readings never agreed
+} gp_cal;
+
+static GD_FN const gm_c_t *gp_std(uint32_t bank, int part) {
+  return (const gm_c_t *)(uintptr_t)(bank + (1u + (uint32_t)part * GP_STD_ROOM) * LV_FLASH_SECTOR);
+}
+static GD_FN const gm_q_t *gp_empty(uint32_t bank) {
+  return (const gm_q_t *)(uintptr_t)(bank + (1u + 3u * GP_STD_ROOM) * LV_FLASH_SECTOR);
+}
+static GD_FN uint32_t gp_crc(uint32_t c, const void *data, uint32_t n) {
+  const uint8_t *p = data;
+  while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+  return c;
+}
+static GD_FN uint32_t gp_grid_sum(void) { return ~gp_crc(0xFFFFFFFFu, gp_khz, sizeof gp_khz); }
+static GD_FN uint32_t gp_cal_sum(uint32_t bank) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (int part = 0; part < 3; part++) c = gp_crc(c, gp_std(bank, part), GP_STD_BYTES);
+  return ~gp_crc(c, gp_empty(bank), GP_DEC * sizeof(gm_q_t));
+}
+// The calibration in a bank, if it is whole and was made on this grid
+static GD_FN const gp_head_t *gp_cal_at(uint32_t bank) {
+  const gp_head_t *h = gp_rec_at(bank, GP_CAL_MAGIC, GP_CAL_VERSION, sizeof(gp_cal_rec_t));
+  if (!h) return NULL;
+  const gp_cal_rec_t *r = (const gp_cal_rec_t *)(h + 1);
+  if (r->points != GP_GRID_POINTS || r->stride != GP_STRIDE || r->grid_sum != gp_grid_sum()) return NULL;
+  return r->data_sum == gp_cal_sum(bank) ? h : NULL;
+}
+static GD_FN void gp_cal_load(void) {
+  const gp_head_t *a = gp_cal_at(LV_GUIDE_BANK_A), *b = gp_cal_at(LV_GUIDE_BANK_B);
+  gp_cal.build = 0;
+  gp_cal.bank = a && (!b || (int32_t)(b->seq - a->seq) < 0) ? LV_GUIDE_BANK_A : b ? LV_GUIDE_BANK_B : 0;
+  G.cal = gp_cal.bank != 0;
+}
+static GD_FN int gp_cal_begun(void) { return gp_cal.build != 0; }
+// The header of the bank that was written: from here on that bank is the one in use. 1, 0 or GP_FLASH_HELD
+static GD_FN int gp_cal_save(void) {
+  if (!gp_cal.build || lv_saves_off) return 0;
+  const gp_head_t *old = (const gp_head_t *)(uintptr_t)gp_cal.bank;
+  gp_cal_rec_t d = {gp_cal_sum(gp_cal.build), gp_grid_sum(), GP_GRID_POINTS, GP_STRIDE, 0, 0, {0}};
+  gp_head_t h = {GP_CAL_MAGIC, GP_CAL_VERSION, GUIDE_TABLE_REV, sizeof d, gp_cal.bank ? old->seq + 1 : 1, 0};
+  int mv = adc_vbat_read(), t = lv_temp_mv();
+  memcpy(d.rough, gp_cal.rough, sizeof d.rough);
+  d.batt_mv = (uint16_t)(mv < 0 ? 0 : mv > 6000 ? 6000 : mv);
+  d.temp_mv = (int16_t)(t < 0 ? 0 : t > 3300 ? 3300 : t);
+  h.sum = gp_sum(&h, (const uint8_t *)&d);
+  int r = gp_flash_erase(gp_cal.build, LV_FLASH_SECTOR);
+  if (r != 1) return r;
+  if ((r = gp_flash_write(gp_cal.build + sizeof h, &d, sizeof d)) != 1) return r;
+  if ((r = gp_flash_write(gp_cal.build, &h, sizeof h)) != 1) return r;
+  if (!gp_cal_at(gp_cal.build)) return 0;                 // (the chip's word that it was written is not taken for it)
+  gp_cal.bank = gp_cal.build;
+  gp_cal.build = 0;
+  G.cal = 1;
+  return 1;
+}
+// Points at which the three parts are too alike to correct anything with
+static GD_FN int gp_cal_unsolved(uint32_t bank) {
+  int n = 0;
+  for (int i = 0; i < GP_GRID_POINTS; i++) {
+    gm_terms_t t;
+    if (gm_cal_terms(gp_std(bank, 0)[i], gp_std(bank, 1)[i], gp_std(bank, 2)[i], &t) != GM_OK) n++;
+  }
+  return n;
+}
+// A raw reading at point i, corrected with a bank. 0: it cannot be
+static GD_FN int gp_correct(uint32_t bank, int i, float re, float im, gm_c_t *g) {
+  gm_c_t raw = {re, im};
+  return gm_correct(raw, gp_std(bank, 0)[i], gp_std(bank, 1)[i], gp_std(bank, 2)[i], g) == GM_OK;
+}
+
+//------------------------------------------------------------------------------
 // The job
 //------------------------------------------------------------------------------
 enum { GP_IDLE, GP_WAIT_RELEASE, GP_COUNTDOWN, GP_SURVEY, GP_RETAKE, GP_CLOSEUP_1, GP_CLOSEUP_2, GP_CLOSEUP_3, GP_CLOSEUP_4,
@@ -341,6 +442,8 @@ enum { GP_IDLE, GP_WAIT_RELEASE, GP_COUNTDOWN, GP_SURVEY, GP_RETAKE, GP_CLOSEUP_
 // limit is the one that says the jog was never let go.
 #define GP_POINT_MS 80                                    // room for a point: four captures by the source's figures, and as much again
 #define GP_COUNT_FROM 3                                   // HANDS OFF 3
+#define GP_RETAKES 64                                     // points of a survey that are read again, at most
+#define GP_CAL_READS 4                                    // readings of a part at a point: two, and two more if those disagree
 #define GP_USB_WAIT_MS 3000                               // as the sweep in dipstick.c waits for a computer setting up the link
 typedef struct { uint8_t line, measures, built; uint16_t points; uint32_t limit_ms; } gp_phase_t;
 static const gp_phase_t gp_phases[GP_PHASES] GD_RO = {
@@ -348,7 +451,7 @@ static const gp_phase_t gp_phases[GP_PHASES] GD_RO = {
   [GP_WAIT_RELEASE] = {GD_PH_HANDS_OFF, 0, 1, 0, 6000},                   // the jog let go; the finger lifted, or 2 s gone
   [GP_COUNTDOWN]    = {GD_PH_HANDS_OFF, 0, 1, 0, GP_COUNT_FROM * 1000 + GP_USB_WAIT_MS + 1000},   // HANDS OFF 3, 2, 1
   [GP_SURVEY]       = {GD_PH_MEASURING, 1, 1, GP_GRID_POINTS + 1, 15000 + GP_GRID_POINTS * GP_POINT_MS},   // (+ 1: the first reading, thrown away)
-  [GP_RETAKE]       = {GD_PH_MEASURING, 1, 0, 64, 64 * GP_POINT_MS},
+  [GP_RETAKE]       = {GD_PH_MEASURING, 1, 1, GP_RETAKES, GP_RETAKES * GP_POINT_MS + GP_USB_WAIT_MS + 1000},
   [GP_CLOSEUP_1]    = {GD_PH_LOOKING,   1, 0, 61, 5000},
   [GP_CLOSEUP_2]    = {GD_PH_LOOKING,   1, 0, 61, 5000},
   [GP_CLOSEUP_3]    = {GD_PH_LOOKING,   1, 0, 61, 5000},
@@ -356,9 +459,9 @@ static const gp_phase_t gp_phases[GP_PHASES] GD_RO = {
   [GP_SECOND_READ]  = {GD_PH_LOOKING,   1, 0, 61, 5000},
   [GP_FIND]         = {GD_PH_MEASURING, 1, 0, 400, 15000 + 400 * GP_POINT_MS},
   [GP_THIRD_MODE]   = {GD_PH_MEASURING, 1, 0, 200, 200 * GP_POINT_MS},
-  [GP_PIN_CHECK]    = {GD_PH_MEASURING, 1, 0, 100, 100 * GP_POINT_MS},
+  [GP_PIN_CHECK]    = {GD_PH_MEASURING, 1, 1, GP_DEC + 1, (GP_DEC + 1) * GP_POINT_MS + GP_USB_WAIT_MS + 2000},   // every eighth point: the antenna off, or PORT 1 empty
   [GP_LIVE]         = {GD_PH_READY,     1, 0, 21, 21 * GP_POINT_MS},
-  [GP_CAL_CHUNK]    = {GD_PH_MEASURING, 1, 0, 201, 201 * 2 * GP_POINT_MS + 2000},
+  [GP_CAL_CHUNK]    = {GD_PH_MEASURING, 1, 1, GP_GRID_POINTS * GP_CAL_READS + 1, 20000 + GP_GRID_POINTS * 2 * GP_POINT_MS},   // one part
   [GP_DONE]         = {GD_PH_MEASURING, 0, 1, 0, 3000 + GP_USB_WAIT_MS + 1000},   // what was measured is closed and the marker written
   [GP_STOPPED]      = {GD_PH_READY,     0, 1, 0, 0},
 };
@@ -366,6 +469,7 @@ static const gp_phase_t gp_phases[GP_PHASES] GD_RO = {
 static const uint8_t gp_first[GD_JOBS] GD_RO = {
   [GD_JOB_SURVEY] = GP_SURVEY, [GD_JOB_PIN] = GP_PIN_CHECK, [GD_JOB_CAL] = GP_CAL_CHUNK,
   [GD_JOB_FIND] = GP_FIND, [GD_JOB_LIVE] = GP_LIVE, [GD_JOB_AGAIN] = GP_SECOND_READ,
+  [GD_JOB_EMPTY] = GP_PIN_CHECK,
 };
 
 #define GP_WHY_USB 0xFF                                   // stopped by the USB rule: not a G-nn code, the screen says what to do
@@ -387,9 +491,21 @@ static struct {
   uint16_t ref_min;             // the weakest reference signal of the survey, in ADC counts
   uint16_t clipped, low_ref, lost;   // points of it whose reading came with each of the board's warnings (board.h)
   uint16_t retried;             // readings of it that were tried again
+  uint8_t part, erased;         // the calibration part being read, 0 to 2, and the sectors erased for it
+  uint16_t wrote;               // points of it that are in flash
+  uint16_t again;               // readings of the survey that were made to look at a point again
+  uint8_t twice;                // the point being looked at again has been once, and stands alone still
+  gm_c_t last;                  // the point before, as read (calibration)
   uint32_t t0, deadline;        // when the phase began, and when it must be over
 } gp;
-static int16_t gp_trace[GP_POINTS_MAX];                   // what the graph draws: how far the reflection is down, in 0.01 dB
+#define GP_CHUNK 64                                       // points of a part that are written to flash at a time
+// What the graph draws: how far the reflection is down, in 0.01 dB. While a part is being read
+// there is no graph, and its points that are not in flash yet wait here.
+static union { int16_t down[GP_POINTS_MAX]; gm_c_t raw[GP_CHUNK]; } gp_buf;
+#define gp_trace gp_buf.down
+static gm_q_t gp_dec[2][GP_DEC];                          // every eighth point, corrected: of the survey; and with the antenna off, or PORT 1 empty
+// What the last whole survey shows, in the maths' own terms (gp_facts)
+static struct { gm_fit_t fit; gm_levels_t lv; gm_dips_t dips; uint8_t is_short, cmp_empty, cmp_off, pick[GD_DIPS_MAX]; } gp_is;
 
 static GD_FN int gp_running(void) { return gp.phase != GP_IDLE && gp.phase != GP_STOPPED; }
 static GD_FN int gp_owns(void) { return GUIDE_MEASURES && gp.owns; }
@@ -442,20 +558,32 @@ static GD_API int gp_own(int on) {
   return was;
 }
 
-// Begin a job of `kind` (GD_JOB_...) on the graph step the guide is on. G.d is the caller's to clear first.
+// Begin a job of `kind` (GD_JOB_...) on the step the guide is on. G.d is the caller's to clear first.
 static GD_FN void gp_start(uint8_t kind) {
   if (!GUIDE_MEASURES || kind >= GD_JOBS) return;
   gp_stop();                                              // (gd_set_step() has ended a job that was running: once more, for a caller that has not)
   gp.kind = kind;
   gp.why = 0; gp.shown = 0; gp.primed = 0; gp.gap = 0; gp.missing = 0; gp.ref_min = 0xFFFF;
   gp.clipped = gp.low_ref = gp.lost = gp.retried = 0;
+  gp.wrote = 0; gp.erased = 0; gp.again = 0; gp.twice = 0;
   G.d.have = 1;
-  G.d.trace = gp_trace; G.d.trace_khz = gp_khz;
-  G.d.trace_n = 0; G.d.trace_total = GP_GRID_POINTS;
-  G.d.ax_lo_khz = GP_F_LO; G.d.ax_hi_khz = GP_F_HI;
   G.d.count = GP_COUNT_FROM;
-  G.d.result = G.d.result2 = GD_X_NIY;                    // nothing reads a raw trace yet
+  if (kind == GD_JOB_SURVEY) {
+    if (!gp_cal.bank) gp_halt(GD_STOP_ASSERT);            // (gd_measure() asks for a calibration first)
+    G.d.trace = gp_trace; G.d.trace_khz = gp_khz;
+    G.d.trace_n = 0; G.d.trace_total = GP_GRID_POINTS;
+    G.d.ax_lo_khz = GP_F_LO; G.d.ax_hi_khz = GP_F_HI;
+  } else if (kind == GD_JOB_CAL) {
+    gp.part = G.cal_part;
+    if (!gp.part) {                                       // a new one: into the bank that is not in use
+      gp_cal.build = gp_cal.bank == LV_GUIDE_BANK_A ? LV_GUIDE_BANK_B : LV_GUIDE_BANK_A;
+      memset(gp_cal.rough, 0, sizeof gp_cal.rough);
+    }
+    if (gp.part > 2 || !gp_cal.build) gp_halt(GD_STOP_ASSERT);
+    gp_cal.rough[gp.part] = 0;
+  }
   gp_phase(GP_WAIT_RELEASE);
+  if (lv_saves_off && (kind == GD_JOB_CAL || kind == GD_JOB_EMPTY)) { gp_end(GD_STOP_FLASH); return; }   // after the console's erase nothing is saved until the unit is switched off
   int n = gp_grid_check(gp_khz, GP_GRID_POINTS);
   if (!GP_GRID_IS(n)) gp_end(GD_STOP_SELF_CHECK);         // the table is not the grid its arithmetic gives
 }
@@ -510,7 +638,75 @@ static GD_FN int gp_point(uint32_t khz, float *re, float *im, float *ref, int *w
   return 1;
 }
 
-// The survey: every point of the grid, raw, into the trace. A point with no reading in three
+// What the board said of a reading, for the marker
+static GD_FN void gp_note(float ref, int warn) {
+  uint16_t level = ref >= 65535.0f ? 0xFFFF : ref > 0 ? (uint16_t)ref : 0;
+  if (level < gp.ref_min) gp.ref_min = level;
+  if (warn & LV_WARN_CLIP) gp.clipped++;
+  if (warn & LV_WARN_LOWREF) gp.low_ref++;
+  if (warn & LV_WARN_LOST) gp.lost++;
+}
+// A point gave no reading. 0: too many have (of `total`), and the job has ended
+static GD_FN int gp_missed(int total) {
+  gp.gap++; gp.missing++;
+  if (gp.gap <= SWEEP_GAP_MAX && gp.missing * 10 <= total) return 1;
+  gp_end(GD_STOP_NO_READING);
+  return 0;
+}
+// The first reading after the signal came on is not kept (D3). 1: go on. 0: the pass or the job is over
+static GD_FN int gp_prime(void) {
+  float re, im, ref;
+  int warn, tries;
+  if (gp.primed) return 1;
+  if (gp_point(gp_khz[0], &re, &im, &ref, &warn, &tries) < 0) return 0;
+  gp.primed = 1;
+  return 1;
+}
+// A reading at point i of the survey: corrected, into the trace. 0: it cannot be corrected there
+static GD_FN int gp_take(int i, float re, float im) {
+  gm_c_t g;
+  gm_reading_t r;
+  if (!gp_correct(gp_cal.bank, i, re, im, &g) || gm_reading(g, GM.z0_ohm, &r) != GM_OK) return 0;
+  gp_trace[i] = r.down;
+  if (i % GP_STRIDE == 0) gm_q_of(g, &gp_dec[0][i / GP_STRIDE]);
+  return 1;
+}
+// Does point i of the trace stand alone? The four points around it say where a smooth curve
+// would have it. Deeper than 30 dB is noise and is not asked.
+static GD_FN int gp_alone(int i) {
+  int v[5];
+  if (i < 2 || i > GP_GRID_POINTS - 3) return 0;
+  for (int k = 0; k < 5; k++) { v[k] = gp_trace[i + k - 2]; if (v[k] > 3000) v[k] = 3000; }
+  int due = (4 * (v[1] + v[3]) - v[0] - v[4]) / 6, off = v[2] > due ? v[2] - due : due - v[2];
+  int a = v[2] - v[1], b = v[2] - v[3];
+  return off > 60 && ((a > 60 && b > 60) || (a < -60 && b < -60));
+}
+// Such points are read again (D3), so that a single bad reading is neither a dip nor a reason to
+// calibrate again. One that still stands alone then is read a second time, and no more: it may be so.
+// Here gp.point is how far the trace has been looked through. It moves on before the jog is asked,
+// never after: a step of the job is not taken with the jog down (rule 1).
+static GD_FN int gp_next_alone(int i) {
+  while (i < GP_GRID_POINTS && !gp_alone(i)) i++;
+  return i;
+}
+static GD_FN void gp_retake(void) {
+  float re, im, ref;
+  int warn, tries;
+  if (!gp.twice) gp.point = (uint16_t)gp_next_alone(gp.point);
+  lv_sweep_begin();
+  while (gp.point < GP_GRID_POINTS && gp.again < GP_RETAKES) {
+    int r = gp_point(gp_khz[gp.point], &re, &im, &ref, &warn, &tries);
+    if (r < 0) return;
+    gp.again++;
+    if (r) { gp_note(ref, warn); gp_take(gp.point, re, im); }
+    gp.twice = !gp.twice && gp_alone(gp.point);
+    if (!gp.twice) gp.point = (uint16_t)gp_next_alone(gp.point + 1);   // (else this point once more)
+    input_poll();
+    if (operation_requested) return;
+  }
+  gp_phase(GP_DONE);
+}
+// The survey: every point of the grid, corrected, into the trace. A point with no reading in three
 // tries takes its neighbour's, as in the sweep of dipstick.c; too many of them end the job.
 static GD_FN void gp_survey(void) {
   float re, im, ref;
@@ -520,61 +716,270 @@ static GD_FN void gp_survey(void) {
   // 2 s) leaves the ADC as a reading of the jog does, which the sweep of dipstick.c has between
   // every two points. Whether a pass that began without this would differ, only the unit can show.
   lv_sweep_begin();
+  if (!gp_prime()) return;
   for (int frame = 0; gp.point < GP_GRID_POINTS; frame++) {
     if (gp.point >= GP_POINTS_MAX) gp_halt(GD_STOP_ASSERT);
-    if (!gp.primed) {                                     // the first reading after the signal came on is not kept (D3)
-      int r = gp_point(gp_khz[0], &re, &im, &ref, &warn, &tries);
-      if (r < 0) return;
-      gp.primed = 1;
-      continue;
-    }
-    int r = gp_point(gp_khz[gp.point], &re, &im, &ref, &warn, &tries);
+    int i = gp.point, r = gp_point(gp_khz[i], &re, &im, &ref, &warn, &tries);
     if (r < 0) return;
-    int16_t down = gp.point ? gp_trace[gp.point - 1] : 0;
     gp.retried = (uint16_t)(gp.retried + tries - 1);
-    if (r) {
-      float m = re * re + im * im;
-      int v = m > 1e-12f ? (int)(-1000.0f * log10f(m)) : 12000;
-      down = (int16_t)(v < 0 ? 0 : v > 12000 ? 12000 : v);
-      gp.gap = 0;
-      uint16_t level = ref >= 65535.0f ? 0xFFFF : ref > 0 ? (uint16_t)ref : 0;
-      if (level < gp.ref_min) gp.ref_min = level;
-      if (warn & LV_WARN_CLIP) gp.clipped++;
-      if (warn & LV_WARN_LOWREF) gp.low_ref++;
-      if (warn & LV_WARN_LOST) gp.lost++;
-    } else {
-      gp.gap++; gp.missing++;
-      if (gp.gap > SWEEP_GAP_MAX || gp.missing * 10 > GP_GRID_POINTS) { gp_end(GD_STOP_NO_READING); return; }
+    if (r) { gp.gap = 0; gp_note(ref, warn); }
+    else if (!gp_missed(GP_GRID_POINTS)) return;
+    if (!r || !gp_take(i, re, im)) {
+      gp_trace[i] = i ? gp_trace[i - 1] : 0;
+      if (i % GP_STRIDE == 0) {
+        gm_q_t none = {0, 0};
+        gp_dec[0][i / GP_STRIDE] = i ? gp_dec[0][i / GP_STRIDE - 1] : none;
+      }
     }
-    gp_trace[gp.point++] = down;
-    G.d.trace_n = gp.point;
+    G.d.trace_n = ++gp.point;
     if (gp.point >= GP_GRID_POINTS) break;
     input_poll();                                         // a press or a tap: back to the main loop, which decodes it
     if (operation_requested) return;
     if (frame >= GP_FRAME_POINTS) { U.dirty = true; return; }   // ... or a picture of the trace so far
   }
+  if (gp_next_alone(0) == GP_GRID_POINTS) { gp_phase(GP_DONE); return; }
+  if (lv_keys()) return;                                 // pushed during the last reading: the next pass goes on from here
+  gp_phase(GP_RETAKE);
+  gp_retake();
+}
+
+// One part of the calibration, OPEN, SHORT or LOAD, as read, into the bank that is not in use.
+// Two readings a point; if they disagree, two more, and their mean is taken. How many points never
+// agreed is kept with the calibration and stops nothing: how steady the unit reads at 6 GHz is not
+// known yet.
+static GD_FN void gp_cal_chunk(void) {
+  uint32_t to = (uint32_t)(uintptr_t)gp_std(gp_cal.build, gp.part);
+  int sectors = GP_STD_SECTORS + (gp.part == 0);          // with the first part the bank's old header goes, before anything else
+  while (gp.erased < sectors) {
+    if (gp_late()) { gp_end(GD_STOP_DEADLINE); return; }
+    uint32_t at = gp.part ? to + gp.erased * LV_FLASH_SECTOR : gp.erased ? to + (gp.erased - 1u) * LV_FLASH_SECTOR : gp_cal.build;
+    int r = gp_flash_erase(at, LV_FLASH_SECTOR);
+    if (r == GP_FLASH_HELD) return;
+    if (r != 1) { gp_end(GD_STOP_FLASH); return; }
+    gp.erased++;
+  }
+  lv_sweep_begin();
+  if (!gp_prime()) return;
+  for (int frame = 0; ; frame++) {
+    int n = gp.point - gp.wrote;
+    if (n == GP_CHUNK || (n && gp.point == GP_GRID_POINTS)) {
+      int r = gp_flash_write(to + gp.wrote * sizeof(gm_c_t), gp_buf.raw, (uint32_t)n * sizeof(gm_c_t));
+      if (r == GP_FLASH_HELD) return;                     // the jog was pushed just now: the next pass writes it
+      if (r != 1) { gp_end(GD_STOP_FLASH); return; }
+      gp.wrote = gp.point;
+      n = 0;
+    }
+    if (gp.wrote == GP_GRID_POINTS) break;
+    if (frame >= GP_FRAME_POINTS / 2) { U.dirty = true; return; }
+    const gm_c_t *o = gp.part == 2 ? gp_std(gp_cal.build, 0) + gp.point : NULL, *h = o ? gp_std(gp_cal.build, 1) + gp.point : NULL;
+    gm_c_t a = {0, 0}, b = {0, 0};
+    uint8_t agree = 0;
+    int got = 0;
+    for (int pair = 0; pair < GP_CAL_READS / 2 && !agree; pair++) {
+      float ref;
+      int warn, tries, ra = gp_point(gp_khz[gp.point], &a.re, &a.im, &ref, &warn, &tries);
+      if (ra < 0) return;
+      int rb = gp_point(gp_khz[gp.point], &b.re, &b.im, &ref, &warn, &tries);
+      if (rb < 0) return;
+      got = ra && rb;
+      if (got && gm_agree(a, b, o, h, &agree) != GM_OK) { got = 0; agree = 0; }
+    }
+    if (got) {
+      gp.last.re = (a.re + b.re) * 0.5f; gp.last.im = (a.im + b.im) * 0.5f;
+      gp.gap = 0;
+      if (!agree) gp_cal.rough[gp.part]++;
+    } else if (!gp.point) { gp_end(GD_STOP_NO_READING); return; }   // (no neighbour to take it from)
+    else if (!gp_missed(GP_GRID_POINTS)) return;
+    gp_buf.raw[n] = gp.last;
+    gp.point++;
+    input_poll();
+    if (operation_requested) return;
+  }
   gp_phase(GP_DONE);
 }
 
-// The measurement is complete: the signal is off (gp_phase). Close it, and write the marker.
-static GD_FN void gp_done(void) {
-  if (!key_is_up()) return;                               // nothing is worked out and nothing saved with the jog held (rule 1)
-  if (gp.kind == GD_JOB_SURVEY && !lv_saves_off) {
-    gp_mark_t m = {gp_mark.have ? gp_mark.m.surveys + 1 : 1, G.d.trace_n, 0, 0, gp.ref_min, gp.clipped, gp.low_ref, gp.lost, gp.retried};
-    int mv = adc_vbat_read(), t = lv_temp_mv();
-    m.batt_mv = (uint16_t)(mv < 0 ? 0 : mv > 6000 ? 6000 : mv);
-    m.temp_mv = (int16_t)(t < 0 ? 0 : t > 3300 ? 3300 : t);
-    if (gp_late()) { gp_end(GD_STOP_DEADLINE); return; }
-    int r = gp_rec_save(GP_MARK_ADDR, GP_MARK_MAGIC, GP_MARK_VERSION, &m, sizeof m);
-    if (r == GP_FLASH_HELD) return;                       // the jog was pushed just now: the next pass tries again
-    gp_mark_load();                                       // what flash holds now: the new one, or after a failure the one before, or none
-    if (r != 1) { gp_end(GD_STOP_FLASH); return; }
+// Every eighth point, corrected: PORT 1 empty, with the calibration being made; or the antenna
+// taken off, with the one in use
+static GD_FN void gp_eighths(void) {
+  uint32_t bank = gp.kind == GD_JOB_EMPTY ? gp_cal.build : gp_cal.bank;
+  float re, im, ref;
+  int warn, tries;
+  if (!bank) gp_halt(GD_STOP_ASSERT);
+  lv_sweep_begin();
+  if (!gp_prime()) return;
+  while (gp.point < GP_DEC) {
+    int i = gp.point * GP_STRIDE, r = gp_point(gp_khz[i], &re, &im, &ref, &warn, &tries);
+    gm_c_t g = {0, 0};
+    if (r < 0) return;
+    if (r) gp.gap = 0;
+    else if (!gp_missed(GP_DEC)) return;
+    if (r && gp_correct(bank, i, re, im, &g)) gm_q_of(g, &gp_dec[1][gp.point]);
+    else {
+      gm_q_t none = {0, 0};
+      gp_dec[1][gp.point] = gp.point ? gp_dec[1][gp.point - 1] : none;
+    }
+    gp.point++;
+    if (gp.point >= GP_DEC) break;
+    input_poll();
+    if (operation_requested) return;
   }
+  gp_phase(GP_DONE);
+}
+// How far a job without a graph is, in per cent
+static GD_FN int gp_percent(void) {
+  if (gp.phase == GP_CAL_CHUNK) return gp.point * 100 / GP_GRID_POINTS;
+  if (gp.phase == GP_PIN_CHECK) return gp.point * 100 / GP_DEC;
+  return gp.phase == GP_DONE ? 100 : 0;
+}
+
+//------------------------------------------------------------------------------
+// What the survey comes to (D4). The facts first, once; then the outcome, and
+// that again each time an answer, or the dip that is asked about, has changed.
+//------------------------------------------------------------------------------
+_Static_assert((int)GM_CONF_LIKELY == (int)GD_CONF_LIKELY && (int)GM_CONF_VERY == (int)GD_CONF_VERY && (int)GM_HEAD_RANGE == (int)GD_HEAD_RANGE &&
+               (int)GM_HEAD_AND == (int)GD_HEAD_AND && (int)GM_ADAPTER_ON == (int)GD_ADAPTER_ON && (int)GM_ADAPTER_LEFT_OFF == (int)GD_ADAPTER_LEFT_OFF &&
+               GM_SHAPE_MAGNET == (int)GD_SHAPE_MAGNET, "the maths and the screens count alike");
+_Static_assert(sizeof gd_families / sizeof gd_families[0] == GM_FAMILY_COUNT, "every family the maths can name has its name in dt_guide.c");
+static const uint8_t gp_screen[GM_ID_OUTCOMES] GD_RO = {
+  [GM_ID_CAL_AGAIN] = GD_I8H, [GM_ID_CHECK_PARTS] = GD_I8I, [GM_ID_BELOW_100] = GD_I8J, [GM_ID_SHORT] = GD_I8D, [GM_ID_OPEN_ASK] = GD_I8A,
+  [GM_ID_NO_CONTACT] = GD_I8B, [GM_ID_NO_DIP] = GD_I8C, [GM_ID_ABSORBS] = GD_I8F, [GM_ID_CABLE] = GD_I8G, [GM_ID_VERDICT] = GD_I7,
+  [GM_ID_WEAK] = GD_I7W, [GM_ID_NO_CLEAR_DIP] = GD_I8E, [GM_ID_DEEP_NO_DIP] = GD_I8K,
+};
+static GD_FN int gp_identify(gm_answers_t *a, gm_id_t *id) {
+  memset(a, 0, sizeof *a);
+  a->whole = 1;
+  a->adapter = G.adapter; a->connector = G.conn; a->shape = G.shape; a->length = G.length;
+  a->region = dt_itu == DT_ITU_R1 ? 1 : dt_itu == DT_ITU_R3 ? 3 : 2;
+  a->recal = G.cal_new;
+  a->short_like = gp_is.is_short; a->cmp_off = gp_is.cmp_off; a->cmp_empty = gp_is.cmp_empty;
+  return gm_identify(&gp_is.fit, &gp_is.dips, &gp_is.lv, a, id) == GM_OK;
+}
+// The outcome, for the dip that is highlighted. (An echo is asked about as what it is an echo of.)
+static GD_FN void gp_judge(void) {
+  gd_data_t *d = &G.d;
+  gm_answers_t a;
+  gm_id_t id;
+  gm_verdict_t v;
+  d->conf = GD_CONF_NONE; d->family = d->also = GM_FAMILY_NONE; d->notes = 0; d->dip_khz = 0; d->swr100 = 0;
+  if (!gp_identify(&a, &id)) { gp_end(GD_STOP_SELF_CHECK); return; }
+  d->result = d->result2 = gp_screen[id.outcome];
+  if (id.outcome != GM_ID_VERDICT && id.outcome != GM_ID_WEAK) {
+    d->dip_khz = id.khz;
+    if (id.down > 0) gm_swr100_of_down(id.down, &d->swr100);
+    return;
+  }
+  int k = d->dip_sel < d->n_dips ? gp_is.pick[d->dip_sel] : id.best;
+  if (gp_is.dips.dip[k].echo_of) {
+    k = id.best;
+    for (int i = 0; i < d->n_dips; i++) if (gp_is.pick[i] == k) d->dip_sel = (uint8_t)i;
+  }
+  const gm_dip_t *dip = &gp_is.dips.dip[k];
+  d->result = d->result2 = dip->cls >= GM_DIP_MODERATE ? GD_I7 : GD_I7W;
+  d->head_fmt = GD_HEAD_ONE; d->head_khz[0] = dip->khz; d->head_khz[1] = 0;
+  if (gm_classify(&gp_is.dips, k, &a, GP_F_HI, &v) != GM_OK) return;   // (the frequency alone, then)
+  d->conf = v.conf; d->also = v.also;
+  if (v.n) d->family = v.family[0];
+  d->head_fmt = v.head; d->head_khz[0] = v.head_khz[0]; d->head_khz[1] = v.head_khz[1];
+  d->notes = (uint8_t)((v.len_matters ? GD_N_LENGTH : 0) | (v.no_dip_5g ? GD_N_NO_5G : 0));
+}
+// The survey is whole: what it shows, and the dips the graph numbers. Four at most: the one a
+// verdict would be about, the lowest strong one (an echo is called by it), and the deepest of the
+// others; none whose bottom is out of sight, or that is as wide as an octave. 0: the maths refused.
+static GD_FN int gp_facts(void) {
+  gd_data_t *d = &G.d;
+  gm_dips_t *all = &gp_is.dips;
+  gm_answers_t a;
+  gm_id_t id;
+  uint8_t same = 0;
+  uint32_t chosen = 0;
+  gp_is.cmp_off = GM_CMP_NONE;
+  if (gm_cal_fits(gp_trace, gp_khz, GP_GRID_POINTS, 1, &gp_is.fit) != GM_OK || gm_find_dips(gp_trace, gp_khz, GP_GRID_POINTS, all) != GM_OK ||
+      gm_levels(gp_trace, gp_khz, GP_GRID_POINTS, &gp_is.lv) != GM_OK || gm_short_like(gp_dec[0], GP_DEC, gp_khz, GP_STRIDE, &gp_is.is_short) != GM_OK ||
+      gm_same_reading(gp_dec[0], gp_empty(gp_cal.bank), GP_DEC, gp_khz, GP_STRIDE, &same) != GM_OK) return 0;
+  gp_is.cmp_empty = same ? GM_CMP_SAME : GM_CMP_DIFFERENT;
+  if (!gp_is.fit.bad) G.cal_new = 0;                      // it fits: should it stop fitting later, that is not a wrong part
+  if (!gp_identify(&a, &id)) return 0;
+  for (int n = 0; n < GD_DIPS_MAX && !gp_is.fit.bad; n++) {
+    int best = -1;
+    for (int i = 0; i < all->n; i++) {
+      const gm_dip_t *p = &all->dip[i];
+      if ((chosen >> i & 1) || (p->flags & GM_DF_EDGE) || (p->hi_khz && (float)p->hi_khz >= GM.dip_wide_ratio * (float)p->lo_khz)) continue;
+      if (i == id.best || i + 1 == all->base) { best = i; break; }
+      if (best < 0 || p->depth > all->dip[best].depth) best = i;
+    }
+    if (best >= 0) chosen |= 1u << best;
+  }
+  d->n_dips = d->dip_sel = 0;
+  for (int i = 0; i < all->n && d->n_dips < GD_DIPS_MAX; i++) {
+    const gm_dip_t *p = &all->dip[i];
+    if (!(chosen >> i & 1)) continue;
+    gd_dip_t *q = &d->dip[d->n_dips];
+    q->khz = p->khz; q->lo_khz = p->lo_khz; q->hi_khz = p->hi_khz; q->echo_of = 0;
+    gm_swr100_of_down(p->depth, &q->swr100);
+    for (int j = 0; p->echo_of && j < d->n_dips; j++) if (gp_is.pick[j] + 1 == p->echo_of) q->echo_of = (uint8_t)(j + 1);
+    gp_is.pick[d->n_dips] = (uint8_t)i;
+    if (i == id.best || (id.best >= all->n && p->depth > all->dip[gp_is.pick[d->dip_sel]].depth)) d->dip_sel = d->n_dips;
+    d->n_dips++;
+  }
+  return 1;
+}
+
+// The measurement is complete: the signal is off (gp_phase). Close it: judge it, and write what is
+// to be kept.
+static GD_FN void gp_over(void) {
   gp.phase = GP_IDLE;
   gp.shown = 1;
   gp.touch_stuck = 0;
   G.d.phase = GD_PH_READY;
   U.dirty = true;
+}
+static GD_FN void gp_done(void) {
+  if (!key_is_up()) return;                               // nothing is worked out and nothing saved with the jog held (rule 1)
+  uint8_t v = 0;
+  int r;
+  switch (gp.kind) {
+    case GD_JOB_SURVEY:
+      if (!lv_saves_off) {
+        gp_mark_t m = {gp_mark.have ? gp_mark.m.surveys + 1 : 1, G.d.trace_n, 0, 0, gp.ref_min, gp.clipped, gp.low_ref, gp.lost, gp.retried};
+        int mv = adc_vbat_read(), t = lv_temp_mv();
+        m.batt_mv = (uint16_t)(mv < 0 ? 0 : mv > 6000 ? 6000 : mv);
+        m.temp_mv = (int16_t)(t < 0 ? 0 : t > 3300 ? 3300 : t);
+        if (gp_late()) { gp_end(GD_STOP_DEADLINE); return; }
+        r = gp_rec_save(GP_MARK_ADDR, GP_MARK_MAGIC, GP_MARK_VERSION, &m, sizeof m);
+        if (r == GP_FLASH_HELD) return;                   // the jog was pushed just now: the next pass tries again
+        gp_mark_load();                                   // what flash holds now: the new one, or after a failure the one before, or none
+        if (r != 1) { gp_end(GD_STOP_FLASH); return; }
+      }
+      if (!gp_facts()) { gp_end(GD_STOP_SELF_CHECK); return; }
+      gp_over();
+      gd_survey_done();
+      return;
+    case GD_JOB_CAL:
+      // Is it the part that was asked for? OPEN by itself says nothing; SHORT and LOAD are held against what is there
+      if (gp.part && gm_cal_wrong_part(gp.part, gp_std(gp_cal.build, 0), gp_std(gp_cal.build, 1), gp.part == 2 ? gp_std(gp_cal.build, 2) : NULL,
+                                       gp_khz, GP_GRID_POINTS, &v) != GM_OK) v = GM_PART_UNCLEAR;
+      gp_over();
+      gd_part_done(v == GM_PART_OPEN_AGAIN ? 1 : v == GM_PART_SHORT_AGAIN ? 2 : v == GM_PART_LOAD_HERE ? 3 : v == GM_PART_UNCLEAR ? 4 : 0);
+      return;
+    case GD_JOB_EMPTY:
+      if (gm_cal_empty(gp_dec[1], GP_DEC, gp_khz, GP_STRIDE, &v) != GM_OK) v = GM_EMPTY_ODD;
+      if (gp_cal_unsolved(gp_cal.build) * 20 > GP_GRID_POINTS) v = GM_EMPTY_ODD;
+      r = gp_flash_erase((uint32_t)(uintptr_t)gp_empty(gp_cal.build), LV_FLASH_SECTOR);
+      if (r == 1) r = gp_flash_write((uint32_t)(uintptr_t)gp_empty(gp_cal.build), gp_dec[1], sizeof gp_dec[1]);
+      if (r == 1 && v == GM_EMPTY_OK) r = gp_cal_save();
+      if (r == GP_FLASH_HELD) return;
+      if (r != 1) { gp_end(GD_STOP_FLASH); return; }
+      gp_over();
+      gd_empty_done(v == GM_EMPTY_OK);
+      return;
+    case GD_JOB_PIN:
+      if (gm_same_reading(gp_dec[0], gp_dec[1], GP_DEC, gp_khz, GP_STRIDE, &v) != GM_OK) { gp_end(GD_STOP_SELF_CHECK); return; }
+      gp_is.cmp_off = v ? GM_CMP_SAME : GM_CMP_DIFFERENT;
+      gp_over();
+      gd_goto(GD_TO_RESULT, GD_FWD);
+      return;
+  }
+  gp_end(GD_STOP_NOT_BUILT);
 }
 
 // One pass, called by dipstick_poll() on every turn of the main loop while the guide owns the radio
@@ -616,8 +1021,11 @@ static GD_FN void gd_poll_pass(void) {
       if (left != G.d.count) { G.d.count = left; U.dirty = true; }
       return;
     }
-    case GP_SURVEY: gp_survey(); return;
-    case GP_DONE:   gp_done(); return;
+    case GP_SURVEY:    gp_survey(); return;
+    case GP_RETAKE:    gp_retake(); return;
+    case GP_CAL_CHUNK: gp_cal_chunk(); return;
+    case GP_PIN_CHECK: gp_eighths(); return;
+    case GP_DONE:      gp_done(); return;
     default:
       if (gp.phase >= GP_PHASES) gp_halt(GD_STOP_ASSERT);
       gp_end(GD_STOP_NOT_BUILT);                          // a phase of a later milestone
@@ -661,7 +1069,7 @@ static GD_FN uint8_t gp_crumb_found(void) { return gp_crumb_step; }
 // does the guide's part of flash hold
 static GD_API void gp_boot(void) {
   gp_crumb_boot();
-  if (GUIDE_MEASURES) gp_mark_load();
+  if (GUIDE_MEASURES) { gp_mark_load(); gp_cal_load(); }
 }
 // The console's `erase` is about to clear the guide's part of flash with the rest
 // (dipstick_erase_all): a job that is running ends first, and what was read from there is
@@ -673,6 +1081,8 @@ static GD_API void gp_erasing(void) {
     else gp_stop();
   }
   gp_mark.have = 0;
+  gp_cal.bank = gp_cal.build = 0;
+  G.cal = G.cal_part = G.cal_warn = G.cal_new = 0;
   gp_crumb(0);
 }
 static GD_FN int gp_measures(void) { return GUIDE_MEASURES; }

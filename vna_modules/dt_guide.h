@@ -13,8 +13,7 @@
  * a number pad and an amount.
  *
  * A step that shows a measured figure can be entered only while gd_data_t.have
- * is set. Only a measurement job of the port sets it (LITEVNA64/guide_port.c),
- * and the firmware is built with those switched off.
+ * is set. Only a measurement job of the port sets it (LITEVNA64/guide_port.c).
  *
  * GPL v3 or later, same as NanoVNA-D.
  */
@@ -59,6 +58,7 @@ enum {
   GD_T6_FAR_OFF, GD_T6_ON_TARGET, GD_T6_RIGHT_LEN, GD_T6_TOO_SHORT, GD_T6_GOOD, GD_T6_CLOSE, GD_T6_ON_FREQ,
   GD_T6M, GD_T7, GD_T8, GD_T8_QUIET, GD_T8_NOT_QUIET, GD_T8_CANNOT, GD_T8_REFUSED, GD_T9,
   GD_X_STOPPED, GD_X_HALT, GD_X_USB, GD_X_BATT, GD_X_NIY,
+  GD_I8K,                  // (the last outcome of identify, added after the others had their numbers)
   GD_STEPS,
   // Not steps: where a row, a key or BACK can lead besides
   GD_TO_PREV = GD_STEPS,   // the step this one was reached from
@@ -75,6 +75,7 @@ enum {
   GD_TO_RECAL,             // the calibration, whether there is one or not
   GD_TO_ATTACH,            // calibrated: screw it on (identify) or set it up (tune)
   GD_TO_RESULT,            // what the measurement found
+  GD_TO_KEEP,              // a calibration whose empty port did not read as one is kept all the same
   GD_TO_NOWHERE,
 };
 _Static_assert(GD_TO_NOWHERE < 256, "a step fits a byte");
@@ -118,7 +119,7 @@ enum { GD_SHAPE_MAGNET = 8 };
 //   p  a second family is close                  q  a confidence word is earned
 //   r  a tuning run is stored                    s  a measurement was stopped
 //   t  the touch test read NOT QUIET             u  ITU Region 3
-//   v  tuning what a verdict has just named      w  the curve is a raw reading: nothing corrects it yet
+//   v  tuning what a verdict has just named      w  the curve has no dip that can be named
 //   x  the dip is an echo of another
 //   y  the length could change the answer        z  Settings > Reference is 75 ohm
 #define GD_COND(letter) (1u << (((letter) | 32) - 'a'))
@@ -149,11 +150,13 @@ typedef struct {
   const gd_row_t *rows;
 } gd_step_t;
 
-// What a measurement found: facts only. Filled by the measuring code, of which there is none yet.
+// What a measurement found. Filled by the port's job (LITEVNA64/guide_port.c).
 #define GD_DIPS_MAX 4
 enum { GD_PH_READY, GD_PH_HANDS_OFF, GD_PH_MEASURING, GD_PH_LOOKING };       // the graph's state line
 enum { GD_HEAD_ONE, GD_HEAD_RANGE, GD_HEAD_AND };                            // "915 MHz", "868 - 915 MHz", "2.4 AND 5 GHz"
 enum { GD_CONF_NONE, GD_CONF_LIKELY, GD_CONF_VERY };
+#define GD_N_LENGTH 0x01     // knowing its length could change the verdict
+#define GD_N_NO_5G  0x02     // "No dip seen from 5 to 6 GHz" can be said
 typedef struct { uint32_t khz, lo_khz, hi_khz; uint16_t swr100; uint8_t echo_of; } gd_dip_t;   // lo to hi: SWR 2 or less (0: none); echo_of: 1-4, 0 none
 typedef struct {
   uint8_t have;            // 0: nothing was measured, and no step that shows a figure is entered
@@ -171,6 +174,7 @@ typedef struct {
   uint16_t swr100, swr_t100, start_swr100, best_swr100;   // at the dip, at the target, at the start, best so far (live view)
   uint16_t cut_mm10, pct10, total_mm10;       // the advice, in 0.1 mm or 0.1 %; all cuts so far
   uint8_t n_cuts, stop_code;
+  uint8_t notes;                     // GD_N_...
 } gd_data_t;
 
 // Why the guide stopped by itself (rule 6), shown as G-01 and so on: LITEVNA64/doc/guide-headlines.md

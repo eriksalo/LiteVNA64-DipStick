@@ -32,6 +32,7 @@ MHz: `915 AND 2440 MHz`.
 | `I8g` | `IT IS THE CABLE` | The curve goes up and down in even steps, which a length of cable does and an antenna does not. |
 | `I8h` | `CALIBRATE AGAIN` | The reading cannot be right with the guide calibration in use, so the antenna was not judged. |
 | `I8j` | `BELOW 100 MHz` | The dips are echoes of a main dip below 100 MHz, where the guide cannot look. |
+| `I8k` | `NO SINGLE DIP` | Much of the signal is taken in near one frequency, but there is no dip there that a band could be read from. |
 
 ## Tune an antenna
 
@@ -85,7 +86,7 @@ MHz: `915 AND 2440 MHz`.
 | `X_guide_stopped` | `GUIDE STOPPED` | The guide found a fault in itself and shows no keys: switch the tester off and on. |
 | `X_usb` | `Cannot measure now` | A computer was seen on the USB socket but has not set the link up; the tester can restart by itself in that state, so the guide does not measure. |
 | `X_battery` | `Battery too low` | The battery is too low for what was asked; nothing was changed. |
-| `X_not_yet` | `Not in this build yet` | This build shows the guide's screens and measures nothing. |
+| `X_not_yet` | `Not in this build yet` | A part of the guide that this build does not have. Nothing was measured. |
 
 ## When the guide stops itself
 

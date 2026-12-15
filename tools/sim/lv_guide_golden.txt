@@ -24,7 +24,7 @@ I2_puck 864927493efdf664
 C_open e4925c25db9a3b43
 C_short 33a8ceed3d3ff086
 C_load 195e2f3643f10104
-C_load_check f91ae4e2af3ba0b3
+C_load_check 4bcee5c77d994a1e
 C_empty 156024d83a957df7
 I3_attach b82c27918a74179c
 I3_attach_long ee9c2751de6a6368
@@ -61,9 +61,10 @@ I8f_load e09db7ceb46fedec
 I8g_cable b3416abf9f7f49fc
 I8g_cable_magnet baa8dc143a959415
 I8h_calibrate_again 096eb51fb5ddf8c3
-I8i_check_parts 964b402cd6b6e204
-I8i_check_parts_first 64fff7b5f71d3767
+I8i_check_parts 60c21c7fafce2892
+I8i_check_parts_first 780a9040c5e66c7d
 I8j_below_100 9053c2a009eaa0ca
+I8k_no_single_dip 0a725946baf8897b
 T0_need 8dab93e4ab8c84d8
 T0_need_first 347899d73ac76688
 T0_stored_run c92b0a06e528acdd
@@ -130,7 +131,7 @@ X_stopped_calibrating 5469251c1cdeb331
 X_stopped_calibrating_first cc451c129e8fdf16
 X_usb 63d92228ad8fb771
 X_battery 0452dc7b90cab4bb
-X_not_yet 08f3ecfd24e29d3f
+X_not_yet bffd91fd0ebee135
 G0_breadcrumb 4b3950b0ab92fa25
 banner_usb bc18f6a5438d871a
 banner_battery fe5feed446be4af4

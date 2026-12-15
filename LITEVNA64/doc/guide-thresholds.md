@@ -11,8 +11,8 @@ and the harness, which `tools/sim/check_lv.sh` runs, fails when a row here is
 missing, is there twice, or differs from the table in any character. So: change
 a value in `dt_guide_tab.h`, print the tables again, paste them here.
 
-**Nothing in this document has been measured on a unit.** The maths is not yet
-called by the guide; the firmware measures nothing (plan, section 7, M0). Each
+**Nothing in this document has been measured on a unit.** The guide of
+V0.2-m1 decides with these values, on the unit as in the simulator. Each
 value is a starting value until the milestone named beside it has set it from
 bench data.
 

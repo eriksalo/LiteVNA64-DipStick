@@ -568,10 +568,8 @@ static GD_FN GD_GUARD void gd_graph(const gd_view_t *v) {
   }
   gd_axis(12, y, 296, gh, lo, hi);
   dt_frame(gd_g.x - 1, gd_g.y, gd_g.w + 2, gd_g.h, 1, T->border);
-  if (!(v->cond & GD_COND('w'))) {                    // (a raw trace says nothing about SWR: no line for it)
-    dt_hdash(gd_g.x, gd_y(GD_Y_SWR2), gd_g.w, 1, 4, 4, T->two_line);
-    dt_text(gd_g.x + 3, gd_y(GD_Y_SWR2) - 15, &dt_font_small, T->muted, DT_LEFT, "SWR 2");
-  }
+  dt_hdash(gd_g.x, gd_y(GD_Y_SWR2), gd_g.w, 1, 4, 4, T->two_line);
+  dt_text(gd_g.x + 3, gd_y(GD_Y_SWR2) - 15, &dt_font_small, T->muted, DT_LEFT, "SWR 2");
   if (st->flags & GD_F_TARGET) {
     int tx = gd_x(v->target_khz);
     dt_vdash(tx, gd_g.y + 1, gd_g.h - 2, 1, 3, 3, T->accent);

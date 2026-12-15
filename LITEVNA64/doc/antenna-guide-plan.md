@@ -5,7 +5,7 @@ Two guided modes for a non-expert, on the user's fork of DipStick for the Zeenko
 1. **What is this antenna** (identify): a few questions, one measurement, a graph, a verdict.
 2. **Tune an antenna**: measure, cut or slide a little, measure again, until it sits on the target.
 
-Work happens on the branch `antenna-guide`, cut from `litevna64`. It is merged into `litevna64` and released as port version V0.2 once it has run on the unit (M6). Status: the first step is built (section 7, M0: the build switch and the skeleton, every screen with its wording and nothing that measures); it runs in the PC simulator only and has not been on the unit.
+Work happens on the branch `antenna-guide`, cut from `litevna64`. It is merged into `litevna64` and released as port version V0.2 once it has run on the unit (M6). Status: M0 is built, and of M1 to M4 everything that What is this antenna needs, in one step (section 3d); it runs in the PC simulator only and has not been on the unit. Tune an antenna (M5) is not built.
 
 Draft 4 = the merged design, corrected by a six-reviewer stress test against the source code, improved by a study of the sibling project EasySA (section 10), then re-checked by three reviewers for lost fixes and contradictions. Nothing in it has been built or run on the unit.
 
@@ -218,6 +218,8 @@ No threshold has been set at a unit: each is a starting value until the mileston
 
 ### 3c. Decided while the job was built (M0)
 
+(As of M0. What section 3d says since then wins.)
+
 The job engine of D8 and the rules above are in `LITEVNA64/guide_port.c`, and run in the PC simulator only (`tools/sim/lv_sim_job.c`). What was decided on the way:
 
 - **One switch.** `GUIDE_MEASURES` in `guide_port.c` is 0: the firmware then holds no function of the job, and `compile.sh` stops if it does, or if anything of the guide can get, directly or by way of any other function, to one that reads the bridge, tunes a synthesizer or changes flash. The simulator's builds say which they are (`-DGUIDE_MEASURES=0` for the screens, `=1` for the job), so setting the line to 1 in the firmware, the first act of M1, changes no simulator check.
@@ -234,6 +236,18 @@ The job engine of D8 and the rules above are in `LITEVNA64/guide_port.c`, and ru
 - **The breadcrumb (rule 5)** is set in every pass of `gd_poll` while the guide has the radio, with or without a job, in the guide's handlers, in the opening of the guide from the menu and in what the guide does for the console's `erase`.
 - **The stack guard (rule 6)** is a fixed word (there is nothing on the unit to make a random one from): it catches a buffer overrun, not an attack. A function marked for it is never folded into its caller (the compiler drops the guard when it does that, and did so for five of the ten as first built); `compile.sh` reads the marked functions from the sources and stops unless each is in the image with its guard. What is done when a guard is found changed is one line, `gp_halt()` with the code for it: the simulator runs that line, and `compile.sh` stops unless `__stack_chk_fail` in the image is the call of `gp_halt` with that code and nothing else. The call of `__stack_chk_fail` itself is the compiler's and has never run.
 - **The stack bound (rule 10)** is worked out from the linked image by `LITEVNA64/stack_bound.awk`: the compiler's frame sizes, who calls whom read from the disassembly, the three calls through a pointer named by hand. `compile.sh` stops if the deepest chain of the other code plus the deepest chain that begins in a guide function does not fit 12 KB, if anything calls itself, if a call through a pointer appears that the script does not know, or if a function from one of the guide's source files lies outside the guide's part of the image.
+
+### 3d. Decided while identify was connected (V0.2-m1)
+
+- **Milestones joined.** The owner asked for a guide that works, so M1 to M4 are one build: calibration, corrected survey, graph and verdict. What those milestones were to find out at the unit is still open, and every threshold is still a starting guess. Left for later: the Unit check page (its row is hidden), the numeric page, the first-minute and 10-minute refusals, the temperature banner, the close-up sweeps (the close-up view shows the survey's own points), and the last result kept over power-off.
+- **The calibration job** reads one part per press of MEASURE: countdown, then all 767 points, two readings each, two more where those disagree (`gm_agree`), and their mean. How many points never agreed is kept in the header and stops nothing. The points go to the idle bank 64 at a time. Each part has its own sectors, so a part can be read again by itself. The old header of the idle bank is erased before anything else.
+- **The fourth step** reads PORT 1 empty at every eighth point with the new parts. `gm_cal_empty` must find it an open port; then that reading is stored as the baseline and the header is written last, with checksums of the data and of the grid. Otherwise "Check the three parts", nothing in use is changed, and "Keep it all the same" (asked twice) stores it: the test's limits are guesses, and a wrong one must not lock the guide.
+- **A part that reads like another** stays on its step with the existing warning box. IGNORE, by touch, goes on all the same.
+- **The survey** corrects each point as it comes from the standards in flash; no calibration is copied to RAM. Points that stand alone against the curve through their four neighbours are read again, up to twice each and 64 readings in all (the outlier re-measure of D3).
+- **The outcome** is worked out with the jog let go, after the marker is written: `gm_cal_fits`, `gm_find_dips`, `gm_levels`, `gm_short_like`, the comparison with the empty port, then `gm_identify` and `gm_classify`, again each time the length is answered or another dip is chosen. Four dips at most are numbered: the one the verdict is about, the lowest strong one, then the deepest.
+- **The graph always comes first**, also when there is no dip; its key then says WHAT IS IT. BACK from an outcome is the graph.
+- **One more outcome**, `I8k` NO SINGLE DIP, for a reading that takes in a lot somewhere with no dip there.
+- **Rows that lead to tuning are hidden** but for the one on the first screen, which says that it is not built, before any question is asked.
 
 ## 4. Identify flow
 

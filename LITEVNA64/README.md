@@ -20,7 +20,7 @@ the DipStick menu, and its owner went through the checks under *What to test
 first* and reported that it works. No measurements were compared against
 another instrument. Expect rough edges, and please report what you see, with
 the hardware version printed on the back of your unit. The source here now
-builds V0.2-m0. What V0.2-m0 changes is listed under *What to test first*
+builds V0.2-m1. What V0.2 changes is listed under *What to test first*
 from item 6 on; as this source stands, all of that has run only in the PC
 simulator. Settings > About shows which build a unit runs (*Install*, step 4).
 
@@ -248,22 +248,22 @@ for the checks at the end of the build with the guide).
 sh LITEVNA64/compile.sh        # or: make -C LITEVNA64
 ```
 
-gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m0-<id>.bin` and its SHA-256
+gives `LITEVNA64/build/LiteVNA64_DipStick-V0.2-m1-<id>.bin` and its SHA-256
 beside it, in a file of the same name with `.sha256` added. That build has
-the Antenna Guide in it (about 170 KB) and its id ends in `-guide`; `GUIDE=0 sh
+the Antenna Guide in it (about 200 KB) and its id ends in `-guide`; `GUIDE=0 sh
 LITEVNA64/compile.sh` builds the firmware without the guide, with an id that
 ends in `-noguide` (about 123 KB; 74 KB of the 96 KB of RAM), and the two
-never share a file name. The guide is a skeleton so far: every screen with
-its wording, and nothing that measures (see the Antenna Guide below). If the
+never share a file name. In the guide, What is this antenna
+measures and Tune an antenna is not built yet (see the Antenna Guide below). If the
 compiler is not on the PATH, set `CROSS` to
 its prefix, for example `CROSS=~/.platformio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-`.
 
-`V0.2-m0` is the version, which the About screen shows. `<id>` says which
+`V0.2-m1` is the version, which the About screen shows. `<id>` says which
 build exactly: the git short hash with its letters in upper case, `-dirty`
 when `LITEVNA64` or `vna_modules` hold a change or a new file that is not
 committed (`nogit` when git cannot say), then the kind of file: `-guide` or
 `-noguide` for the firmware, `-eraser`, `-info`. For example
-`LiteVNA64_DipStick-V0.2-m0-1A2B3C4-guide.bin`. (A file made before there was
+`LiteVNA64_DipStick-V0.2-m1-1A2B3C4-guide.bin`. (A file made before there was
 a guide ends in `-fw`; `lv_flash.py` still calls it firmware.) Both are inside the file, in the
 line the console's `version` prints, and `lv_flash.py check` reads them from
 there. The file holds no date or time: the same commit built again gives the
@@ -282,33 +282,43 @@ board in the PC simulator and ends in PASS or FAIL.
 
 ### The Antenna Guide
 
-`doc/antenna-guide-plan.md` is the plan. What is built is its first step: the
-main menu's first row, Antenna Guide, and every screen of its two flows, What
-is this antenna and Tune an antenna, so that their wording and order can be
-read and corrected before anything measures. In the firmware every step that
-would measure, the guide's calibration included, leads to a screen that says
-"Not in this build yet", with BACK; no screen with a measured figure can be
-reached. Those screens are drawn only in the simulator, from made-up
-measurements put in through one test entry that the firmware is never built
-with (`DT_GUIDE_TEST`).
+**What is this antenna works from end to end, in the PC simulator. It has
+never run on a unit, and every figure that decides a verdict is a starting
+guess until it has.** `doc/antenna-guide-plan.md` is the plan.
 
-The guide's measurement job is written as well (`guide_port.c`): the survey
-from 100 MHz to 6 GHz as a job that the main loop runs a piece at a time,
-the wait for the jog to be let go, the HANDS OFF countdown, a new press or
-tap to stop it, a time limit on every phase, the USB and battery rules, and
-a marker record in the guide's part of flash. **Nothing of it is in the
-firmware yet, and nothing in the firmware's guide measures.** One line keeps
-it out, `#define GUIDE_MEASURES 0` in `guide_port.c`, and `compile.sh` stops
-if a build with that line holds a function of the job, or if anything of the
-guide can get, also by way of other functions, to one that reads the bridge,
-tunes a synthesizer or changes flash. The job runs in the PC simulator
-only, on a made-up board (`tools/sim/lv_sim_job.c`): that shows the code does
-what was meant, and nothing about the unit. Setting the line to 1 is the
-first step of the plan's M1, for someone at the unit; the simulator's builds
-say for themselves whether they measure, so its checks stay as they are
-then. The plan's section 3c lists what was decided while the job was built.
+The main menu's first row, Antenna Guide > What is this antenna, asks what
+the connector and the shape are, and says when an adapter is needed (a HOLE
+with a loose nut screws on and does not connect). The first time, it then
+makes a calibration of its own: OPEN, SHORT, LOAD and at last nothing on
+PORT 1, each begun by MEASURE, about half a minute each for the three parts
+by the simulator's figures. It says when a part reads like another one. It
+is kept over power-off and is separate from the calibrations of the Calibrate
+menu, which it does not touch. Then the antenna goes on, MEASURE sweeps
+100 MHz to 6 GHz in about 15 s with a three-second HANDS OFF before it, and
+the graph numbers the dips. A hold to the right looks closer at one and then
+says what the antenna is tuned for and how sure that is, or why nothing can
+be said: no contact, a short, no dip, a load, a cable. Any press or tap stops
+a measurement, and nothing of it is kept.
 
-Two things of it are in the firmware with the guide. The guide's functions
+**Tune an antenna is not built**: its row leads to "Not in this build yet",
+and so do the parts that go with it. The screens of it exist and are drawn
+only in the simulator, from made-up measurements put in through one test
+entry that the firmware is never built with (`DT_GUIDE_TEST`).
+
+The measurements are jobs that the main loop runs a piece at a time
+(`guide_port.c`), with the wait for the jog to be let go, a time limit on
+every phase, and the USB and battery rules. The calibration is kept as read,
+in one of two banks of flash; a new one goes into the other bank and counts
+only once its header, written last, is there, so one that is stopped, fails
+or loses power leaves the one before in use. `tools/sim/lv_sim_job.c` runs
+all of it on a made-up board, with the power cut in every write: that shows
+the code does what was meant, and nothing about the unit. One line,
+`#define GUIDE_MEASURES` in `guide_port.c`, switches it: at 0 the guide
+measures nothing, and `compile.sh` then stops if the image can measure or
+write after all. The plan's sections 3c and 3d list what was decided on the
+way.
+
+Two safeguards go with it. The guide's functions
 that fill a text buffer have a guard word in their stack frame; if one is
 found changed, the screen says GUIDE STOPPED and G-04 and the unit waits to
 be switched off and on, restarting nothing. `compile.sh` stops unless every
@@ -334,9 +344,8 @@ heading and stop code means; the check holds it to the firmware's own table.
 The guide's maths is written too (`../vna_modules/dt_guide_math.c`): the
 correction from the three calibration readings and its self-checks, SWR and
 the dips of a trace, the verdict of What is this antenna, and what a tuning
-reading leads to, with the amount to cut. **Nothing calls it yet**: the
-build with the guide compiles it, the linker drops all of it, and the image
-is the same as without the file. Every number that decides an outcome is a
+reading leads to, with the amount to cut. All but that last part is in use;
+the linker drops what nothing calls. Every number that decides an outcome is a
 row of one table, `../vna_modules/dt_guide_tab.h`, and
 `doc/guide-thresholds.md` lists the rows with where each value comes from;
 most are starting values to be set at the unit in M2 to M5. The same file is
@@ -417,7 +426,7 @@ of the two it should be is open.
    at 100 MHz.
 5. Settings survive a restart.
 
-V0.2-m0 changes how the existing screens behave in these places. All of it
+V0.2 changes how the existing screens behave in these places. All of it
 has run in the PC simulator (`tools/sim/check_lv.sh`) and, as this source
 stands, none of it on a unit, so at the first flash of a V0.2 file check
 these too. Every time given here is the simulator's or worked out, never
@@ -602,14 +611,24 @@ run on a unit:
     on several screens, and see that the guide goes one screen on, not two,
     and that an unhurried tap never feels ignored. The 0.7 s is a figure
     from the simulator, where a redraw takes 0.31 s.
-32. What is this antenna > I have the three parts > any connector > any
-    shape > MEASURE says "Not in this build yet", and BACK returns to the
-    calibration screen. Nothing was measured and nothing saved: after a
-    switch-off and on, Saved Results and Calibrate read as before.
-33. While a guide screen is up the unit still sweeps in the background as it
-    does on the main menu (the guide does not switch the signal off yet).
-    Leave a guide screen up for a minute: it stays as it is, and a press is
-    still taken at once.
+32. What is this antenna > I have the three parts > PIN, loose nut > any
+    shape leads to the guide's calibration. Time one part, and write down
+    anything it stops with (`STOPPED G-nn`). With the SHORT still on for the
+    LOAD it must say "That reads like a SHORT". After the empty port it goes
+    on to the antenna. Switch off and on: the guide's first screen says
+    "Calibrate again", so the calibration was kept, and Saved Results and
+    Calibrate read as before. If the empty port leads to "Check the three
+    parts" although nothing was on PORT 1, photograph it, then use Keep it
+    all the same.
+33. With the calibration made, measure in this order and photograph the
+    graph and the screen after it: nothing on PORT 1 (NO CONTACT), the SHORT
+    (READS AS A SHORT), the LOAD (READS AS A LOAD), then an antenna whose
+    band you know. Compare its frequency with Antenna Check on that band. A
+    step in the trace every 96 points, or noise above 3 GHz that makes dips
+    of its own, is worth a photograph. While the guide is open the unit does
+    not sweep in the background; after it, Antenna Check says Sweeping...
+    until its own first sweep. A click, a hold or a tap stops a measurement
+    at once.
 34. The [?] in the status bar of a guide screen, and the row How to use,
     open the guide's help page; BACK returns to the screen it was opened
     from.

@@ -20,7 +20,7 @@
 # Works in any POSIX shell, Git Bash on Windows included; `make` runs the same script.
 set -e
 cd "$(dirname "$0")"
-VERSION=${VERSION:-V0.2-m0}
+VERSION=${VERSION:-V0.2-m1}
 CROSS=${CROSS:-arm-none-eabi-}
 GUIDE=${GUIDE:-1}
 case "$GUIDE" in 0|1) ;; *) echo "compile.sh: GUIDE is '$GUIDE': it takes 0 (no Antenna Guide) or 1" >&2; exit 2 ;; esac
@@ -138,8 +138,7 @@ if [ $KIND = guide ]; then
   if grep -q -e libssp -e stack_protector -e ssp_nonshared $OUT.map; then echo "compile.sh: the map names a stack protector of the C library or libssp" >&2; rm -f $OUT.bin; exit 1; fi
   if ! ${CROSS}nm build/dt_screens.o | grep -q ' U __stack_chk_fail$'; then echo "compile.sh: no function of the guide's screens carries the stack guard (GD_GUARD)" >&2; rm -f $OUT.bin; exit 1; fi
   echo "guide: stack guard and its handler from dipstick.o, nothing from libssp or the C library"
-  # Does this image measure? While GUIDE_MEASURES is 0 in guide_port.c (plan, section 7: M1 sets it
-  # to 1, at the unit) the compiler leaves out the job, and the image must show it: none of the
+  # Does this image measure? Where GUIDE_MEASURES is 0 in guide_port.c (it is 1 as it stands) the compiler leaves out the job, and the image must show it: none of the
   # job's functions is in it, and (stack_bound.awk, which reads who calls whom) nothing of the
   # guide can get, by way of any other function, to one that reads the bridge, tunes a
   # synthesizer or changes flash.
