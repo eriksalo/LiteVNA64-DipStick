@@ -14,7 +14,9 @@
 # firmware does not run yet, is built in with -DGUIDE_MEASURES=1 and has its
 # script too, lv_sim_job.c, and made-up presses and faults against surveys that
 # are running; the table of the survey's frequencies in the firmware is held to
-# the arithmetic it was made by. Linux or WSL with gcc. From anywhere:
+# the arithmetic it was made by. The script that works out the firmware's stack
+# bound is given made-up images (check_stack_bound.sh). Linux or WSL with gcc.
+# From anywhere:
 #   tools/sim/check_lv.sh
 # The last line is PASS or FAIL and the exit code says the same. The full
 # output of each run is kept in out_lv/log/, the LiteVNA screens in out_lv/.
@@ -194,6 +196,14 @@ LOG=lv_sim_job_fuzz_sanitized
 run "LiteVNA 64, the guide's measurement job, 2000 more with the sanitizers" lv_sim_job --fuzz 1000 --salt 1
 LOG=
 LIMIT=$PLAIN_LIMIT
+
+# What LITEVNA64/compile.sh takes the firmware's stack bound from (stack_bound.awk), on made-up images
+if bash check_stack_bound.sh > out_lv/log/stack_bound.log 2>&1; then
+  echo "ok   LiteVNA 64, the firmware's stack bound on made-up images: $(tail -n 1 out_lv/log/stack_bound.log)"
+else
+  bad "LiteVNA 64: the firmware's stack bound on made-up images (all of it: tools/sim/out_lv/log/stack_bound.log)"
+  grep -a "  FAIL \|^FAILED" out_lv/log/stack_bound.log | cut -c1-400 | head -n 30
+fi
 
 build "H4" dt_sim -I../.. -I$MOD dt_sim.c $MOD/dt_screens.c $MOD/dt_gfx.c $MOD/dt_fonts.c
 run "H4" dt_sim --check h4_golden.txt

@@ -1,4 +1,5 @@
 # Run by sh under Linux and WSL, also from a Windows checkout: always LF
 compile.sh text eol=lf
-# Read by the simulator's check under Linux and WSL: always LF
+# Read by awk from compile.sh, and the table by the simulator's check under Linux and WSL: always LF
+stack_bound.awk text eol=lf
 guide_grid.h text eol=lf

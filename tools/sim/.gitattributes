@@ -1,2 +1,3 @@
 # Run by bash under Linux and WSL, also from a Windows checkout: always LF
 check_lv.sh text eol=lf
+check_stack_bound.sh text eol=lf

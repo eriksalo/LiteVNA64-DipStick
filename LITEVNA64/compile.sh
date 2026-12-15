@@ -1,5 +1,6 @@
 #!/bin/sh
-# DipStick for the LiteVNA 64. Needs only arm-none-eabi-gcc (set CROSS to its prefix if it is not on the PATH).
+# DipStick for the LiteVNA 64. Needs only arm-none-eabi-gcc (set CROSS to its prefix if it is not on the PATH),
+# and awk for the checks at the end of the build with the guide.
 #   sh compile.sh          ->  build/LiteVNA64_DipStick-$VERSION-$BUILD_ID.bin: with the Antenna Guide (GUIDE=1, the default),
 #                              kind -guide, or built with GUIDE=0 without it, kind -noguide
 #   sh compile.sh info     ->  build/LiteVNA64_Info-$VERSION-$BUILD_ID.bin: writes nothing; shows option bytes and bootloader facts (stack at 224 KB)
@@ -71,7 +72,10 @@ DT="$COMMON -fno-strict-aliasing -Wno-unused-parameter -Wno-unused-function -Wno
     -DDT_V2 -DDT_LITEVNA -DDT_HOST_PORT_ARROW -DDT_BUILD=\"$VERSION\" -DDT_BUILD_ID=\"$BUILD_ID\" -I. -I.. -I../vna_modules"
 mkdir -p build
 LD=link.ld
-if [ $KIND = guide ]; then DT="$DT -DDT_GUIDE"; fi
+# With the guide: a guard word in the stack frame of its functions that fill a text buffer (GD_GUARD), and
+# every function's stack frame written out (build/*.su) for the report at the end (which needs awk). Neither
+# changes the code of a file without the guide, and the build without it is compiled as it always was.
+if [ $KIND = guide ]; then DT="$DT -DDT_GUIDE -fstack-protector-explicit -fstack-usage"; AETHER="$AETHER -fstack-usage"; rm -f build/*.su; fi
 if [ $KIND = eraser ]; then DT="$DT -DLV_ERASE_ONLY"; fi
 if [ $KIND = info ]; then DT="$DT -DLV_INFO_ONLY"; sed "s/LENGTH = 96K/LENGTH = 224K/" link.ld > build/link_info.ld; LD=build/link_info.ld; fi
 OBJS=
@@ -97,7 +101,47 @@ CODE_END=$(sym _existing_code_end)
 echo "code before the guide ends at $(printf 0x%08X $CODE_END): $((0x08020000 - CODE_END)) bytes below 0x08020000"
 if [ $KIND = guide ]; then
   echo "guide: $(($(sym _guide_code_end) - CODE_END)) bytes of code after that, $(($(sym _guide_tables_end) - $(sym _guide_tables))) bytes of tables and screen texts after the other tables; its short texts are among the other strings"
-  if grep -q '^ \.text\.gd_' $OUT.map; then echo "compile.sh: a guide function (gd_...) lies among the code from before the guide: it lacks GD_FN" >&2; rm -f $OUT.bin; exit 1; fi
+  if grep -q '^ \.text\.g[dp]_' $OUT.map; then echo "compile.sh: a guide function (gd_... or gp_...) lies among the code from before the guide: it lacks GD_FN" >&2; rm -f $OUT.bin; exit 1; fi
+  # The guard word of the guide's stack frames and what is done when one is found changed (plan,
+  # section 3, rule 6) must be dipstick.c's own: the C library's handler would call abort(). The
+  # map says where each came from; nothing of libssp or of the library's stack_protector may be
+  # linked in; and the guide's drawing code must in fact ask for them.
+  FROM=$(awk '$NF ~ /\.o\)?$/ { obj = $NF } NF == 2 && ($2 == "__stack_chk_guard" || $2 == "__stack_chk_fail") { printf "%s=%s ", $2, obj }' $OUT.map)
+  if [ "$FROM" != "__stack_chk_fail=build/dipstick.o __stack_chk_guard=build/dipstick.o " ]; then
+    echo "compile.sh: the stack guard and its handler do not both come from dipstick.o (the map says: ${FROM:-neither is there})" >&2; rm -f $OUT.bin; exit 1
+  fi
+  if grep -q -e libssp -e stack_protector -e ssp_nonshared $OUT.map; then echo "compile.sh: the map names a stack protector of the C library or libssp" >&2; rm -f $OUT.bin; exit 1; fi
+  if ! ${CROSS}nm build/dt_screens.o | grep -q ' U __stack_chk_fail$'; then echo "compile.sh: no function of the guide's screens carries the stack guard (GD_GUARD)" >&2; rm -f $OUT.bin; exit 1; fi
+  echo "guide: stack guard and its handler from dipstick.o, nothing from libssp or the C library"
+  # Does this image measure? While GUIDE_MEASURES is 0 in guide_port.c (plan, section 7: M1 sets it
+  # to 1, at the unit) the compiler leaves out the job, and the image must show it: none of the
+  # job's functions is in it, and (stack_bound.awk, which reads who calls whom) nothing of the
+  # guide can get, by way of any other function, to one that reads the bridge, tunes a
+  # synthesizer or changes flash.
+  JOB=$(printf '%s\n' "$SYMS" | awk '{ n = $3; sub(/[.].*$/, "", n) } n ~ /^(gd_poll|gd_poll_pass|gp_start|gp_point|gp_survey|gp_done|gp_flash_erase|gp_flash_write|gp_rec_save|gp_usb_hold|lv_measure_s11_khz)$/ { printf "%s ", n }')
+  NEVER=
+  if grep -q '^#define GUIDE_MEASURES 0$' guide_port.c; then
+    if [ -n "$JOB" ]; then echo "compile.sh: GUIDE_MEASURES is 0 in guide_port.c, yet the image holds $JOB" >&2; rm -f $OUT.bin; exit 1; fi
+    NEVER="lv_measure_s11 lv_measure_s11_khz lv_sweep_begin measure_point sweep_once cal_measure tune capture3 lv_flash_erase lv_flash_write"
+    echo "guide: measures nothing (GUIDE_MEASURES is 0): no function of its job is in the image"
+  else
+    echo "guide: MEASURES AND WRITES TO FLASH (GUIDE_MEASURES is not 0 in guide_port.c). In the image: $JOB"
+  fi
+  # The functions marked to carry the stack guard (GD_GUARD: "static GD_FN GD_GUARD" begins the
+  # line). stack_bound.awk holds the image to the list: the compiler drops the guard of a function
+  # it folds into its caller.
+  GUIDE_SRC="../vna_modules/dt_guide.c ../vna_modules/dt_guide_scr.c guide_port.c"
+  GUARDED=$(sed -n 's/^static GD_FN GD_GUARD [^(]*[ *]\([A-Za-z_0-9]*\)(.*$/\1/p' $GUIDE_SRC | tr '\n' ' ')
+  if [ "$(grep -h '^[A-Za-z].*GD_GUARD' $GUIDE_SRC | grep -c .)" != "$(echo $GUARDED | wc -w | tr -d ' ')" ] || [ -z "$GUARDED" ]; then
+    echo "compile.sh: a use of GD_GUARD in the guide's sources is not written 'static GD_FN GD_GUARD ... name(' at the start of a line" >&2; rm -f $OUT.bin; exit 1
+  fi
+  # The ten largest stack frames of the guide's code, and the deepest the stack can get with it
+  # against the 12 KB that link.ld keeps free: stack_bound.awk says how that is worked out, and
+  # what else it holds the image to (HALT_CODE: GD_STOP_CANARY, dipstick.c)
+  HALT_CODE=4
+  if ! ${CROSS}objdump -d $OUT.elf | awk -v lo=$CODE_END -v hi=$(sym _guide_code_end) -v limit=12288 -v never="$NEVER" -v guarded="$GUARDED" -v halt=$HALT_CODE -f stack_bound.awk build/*.su -; then
+    echo "compile.sh: the stack bound does not hold, or cannot be worked out, or the image is not what the guide's rules ask" >&2; rm -f $OUT.bin; exit 1
+  fi
 fi
 if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum $OUT.bin); else SUM=$(shasum -a 256 $OUT.bin); fi
 SUM=${SUM%% *}
