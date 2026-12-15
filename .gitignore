@@ -10,6 +10,3 @@ __pycache__/
 TAGS
 .emacs-dirvars
 *png
-# (the LiteVNA 64 guide: its source and pictures)
-!tools/lv_manual.py
-!doc/dt-lv/*.png
