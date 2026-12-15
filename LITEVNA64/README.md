@@ -331,6 +331,26 @@ page, each screen under the plan's name for it and a line on how it is
 reached. `doc/guide-headlines.md` says in a sentence what each headline,
 heading and stop code means; the check holds it to the firmware's own table.
 
+The guide's maths is written too (`../vna_modules/dt_guide_math.c`): the
+correction from the three calibration readings and its self-checks, SWR and
+the dips of a trace, the verdict of What is this antenna, and what a tuning
+reading leads to, with the amount to cut. **Nothing calls it yet**: the
+build with the guide compiles it, the linker drops all of it, and the image
+is the same as without the file. Every number that decides an outcome is a
+row of one table, `../vna_modules/dt_guide_tab.h`, and
+`doc/guide-thresholds.md` lists the rows with where each value comes from;
+most are starting values to be set at the unit in M2 to M5. The same file is
+compiled for the PC by `tools/sim/check_lv.sh` and run through
+`tools/sim/gm_test.c`: named cases built from models of antennas, cables and
+the calibration kit, and made-up inputs by the hundred thousand. It is
+written to give the same numbers on the PC and on the unit (single
+precision, nothing from the maths library, the square root as the
+processor's own instruction, no fused multiply and add), and `compile.sh`
+holds the object to that; no ARM code has been run, so that is argued, not
+shown. A model on a PC says nothing about the unit. What was decided while
+it was written, where the plan leaves it open, is in the plan (section 2b)
+and in `doc/guide-thresholds.md`.
+
 The guide's code and tables are linked after everything else
 (`.guide_text`, `.guide_rodata` in `link.ld`), and the build stops if the code
 from before the guide no longer ends below `0x08020000`. Its short texts
@@ -353,7 +373,8 @@ compiler): the two builds do not share their code byte for byte.
 | `guide_grid.h` | The 767 frequencies of the guide's survey, a table inside `guide_port.c`. Printed by the simulator (`lv_sim_job --grid`), and `tools/sim/check_lv.sh` holds it to that |
 | `stack_bound.awk` | For `compile.sh`: the guide's largest stack frames and a bound for the stack, from the compiler's figures and the linked image, and what else the image of a build with the guide is held to (what the guide can call, where its code lies, its stack guards). `tools/sim/check_stack_bound.sh` holds it to made-up images whose answer is known |
 | `../vna_modules/dt_guide.c`, `dt_guide_scr.c`, `dt_guide.h` | The Antenna Guide (only with `GUIDE=1`): the table of its steps with their texts and the flow through them, part of `dt_ui.c`; the drawing of a step, part of `dt_screens.c`; and what the two share |
-| `doc/antenna-guide-plan.md`, `doc/guide-headlines.md` | The guide's plan, and what each of its headlines and stop codes means |
+| `../vna_modules/dt_guide_math.c`, `dt_guide_math.h`, `dt_guide_tab.h` | The Antenna Guide's maths (only with `GUIDE=1`), a compilation unit of its own with no screen, no board and no memory of its own, and the one table of every threshold and band it decides by. Not called yet. `tools/sim/gm_test.c` is its harness on the PC |
+| `doc/antenna-guide-plan.md`, `doc/guide-headlines.md`, `doc/guide-thresholds.md` | The guide's plan, what each of its headlines and stop codes means, and the table of thresholds and bands with where each value comes from |
 | `dt_port_arrow.h` | The calibration wizard's "PORT 1" heading |
 
 AetherVNA's own calibration, screens, SD card and console are left out; the
