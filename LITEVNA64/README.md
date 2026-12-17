@@ -13,8 +13,8 @@ DipStick takes the place of AetherVNA's own screens. See
 [issue #25](https://github.com/HamRadioDude/NanoVNA-DipStick/issues/25).
 
 **Status: V0.1 has run on three real units.** The first (2026-12-12: a LiteVNA 64 labelled
-HW version 64-0.3.1, whose USB identity reports hardware revision 2, coming
-from stock firmware v1.4.10)
+HW version 64-0.3.1, whose USB identity reports hardware revision 2; which stock
+version it had been running was not recorded)
 was flashed through Zeenko's bootloader with `lv_flash.py`, started, showed
 the DipStick menu, and its owner went through the checks under *What to test
 first* and reported that it works. Two other owners have since
