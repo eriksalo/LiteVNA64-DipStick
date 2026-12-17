@@ -27,12 +27,12 @@ tested). There is no report for 64-0.3.3. No measurements were compared against
 an independent instrument. Expect rough edges, and please report what you see, with
 the hardware version printed on the back of your unit.
 
-**Going back to the stock firmware failed on the one unit tried.** That unit
-is labelled HW version 64-0.3.1. Stock v1.4.10 (`liteVNA64-260713.bin`) was
-written in full through the bootloader, twice, and the screen stayed blank
-with nothing on USB. The bootloader still worked and DipStick went back on.
-The cause is not known. Until it is, flash this only if you can live without
-the stock firmware. See *Going back to the stock firmware* below.
+**On HW version 64-0.3.1, stock v1.4.10 may not start, with or without
+DipStick.** Two 64-0.3.1 units stay blank with `liteVNA64-260713.bin`; it
+runs the processor at 264 MHz, above the chip's 240 MHz limit. Going back to
+that file worked on a 64-0.3 unit. Before you install, find out which stock
+file your unit runs and keep that one. See *Going back to the stock firmware*
+below.
 
 **Known problem:** the USB console does not open from Windows 11 (the port
 is listed, but setting it up fails with "A device attached to the system is
@@ -109,8 +109,13 @@ anything to that loader: it can erase Zeenko's bootloader.
 
 ### Going back to the stock firmware
 
-**This failed on the test unit, and the cause is not known.** What was done
-(2026-12-12, unit labelled HW version 64-0.3.1):
+Bootloader, as under *Install*, and send the stock file the same way.
+On a unit labelled 64-0.3 this worked with stock v1.4.10, after DipStick and
+AetherVNA had both saved calibrations
+([report](https://github.com/HamRadioDude/NanoVNA-DipStick/pull/150)).
+
+**On two units labelled 64-0.3.1 stock v1.4.10 does not start, and DipStick
+is not the cause.** What was done on the first (2026-12-12):
 
 1. Stock v1.4.10 (`liteVNA64-260713.bin`) sent through the bootloader with
    `lv_flash.py`, every block acknowledged: blank screen, nothing on USB.
@@ -121,11 +126,25 @@ anything to that loader: it can erase Zeenko's bootloader.
 
 What has been ruled out on that unit: the chip is set to 224 KB of RAM, which
 the stock file needs (option byte EOPB0 reads 0xFE); the bootloader starts an
-image whose stack is at the top of that RAM; the bootloader is intact. Not
-yet checked: the stock firmware's own settings at the top of flash (it reads
-0x080FF800), an older stock version, and Zeenko's own upload tool. If you
-have gone back to stock from DipStick or AetherVNA, on any hardware version,
-please say so in an issue.
+image whose stack is at the top of that RAM; the bootloader is intact.
+
+The cause, found by the owner of the second 64-0.3.1 unit (zentrog, in the
+pull request linked above): v1.4.10 sets the processor clock to 264 MHz
+(24 MHz / 2 x 22; the constant 0xA8972501 at file offset 0x8AF8), and the
+AT32F403A's limit is 240 MHz. That unit stays blank with v1.4.10 although no
+other firmware had ever been on it. Changing the one byte at file offset
+0x8AFA from 0x97 to 0x8F makes it 240 MHz, and with that the file started on
+both units (2026-12-17 on the first: stock screen, USB answering as hardware
+revision 2, firmware 2.2).
+
+That changed file is a test, not a firmware to rely on: the rest of v1.4.10
+still assumes 264 MHz. On the first unit a calibration and an SWR reading
+looked right; nothing was compared with another instrument. The second
+unit's owner reports that the stock firmware of 2022-02-28 and DiSlord's
+v1.3.39 run there unchanged; neither has been tried here. If your unit is a
+64-0.3.1, note which stock version it shows (CONFIG > VERSION) before you
+install anything, and keep that file. Reports from other units are welcome
+in an issue.
 
 Two helper files build from this directory. Neither is a DipStick:
 `sh compile.sh eraser` makes a file that only clears DipStick's saved data
@@ -137,10 +156,8 @@ DipStick keeps its data at 0x08050000 to 0x0805AFFF, inside the area AetherVNA
 uses for the same purpose.
 Saving in DipStick can overwrite calibrations saved by AetherVNA or MafiaVNA64;
 one owner lost one that way. The stock firmware reads settings at 0x080FF800,
-which DipStick never writes. Whether stock also needs something in DipStick's
-area is not known; DipStick's author
-[suggests it](https://github.com/HamRadioDude/NanoVNA-DipStick/pull/150#issuecomment-7715738943)
-as one possible cause of the failed return to stock.
+which DipStick never writes. Stock v1.4.10 refers to nothing in DipStick's
+area, and on the 64-0.3 unit it started with DipStick's data still there.
 
 ### If something goes wrong
 

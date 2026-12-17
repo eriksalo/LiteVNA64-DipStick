@@ -17,12 +17,14 @@ simulator. The measurements in them are made up.*
 
 ## Read this first
 
-> **You may not be able to go back to the stock firmware.** On the one unit
-> tried, stock v1.4.10 was written in full through the bootloader and the screen
-> stayed blank. The cause is not known. The bootloader still worked, and
-> DipStick could be installed again. One possible cause, **not proven**, is that
-> saving a calibration overwrites something the stock firmware needs. Install this
-> only if you can live without the stock firmware.
+> **On HW version 64-0.3.1, stock firmware v1.4.10 may not start, with or
+> without DipStick.** Two 64-0.3.1 units stay blank with Zeenko's
+> `liteVNA64-260713.bin`, one of them before any other firmware had been on it.
+> That file runs the processor at 264 MHz, above the chip's 240 MHz limit. With
+> the clock set to 240 MHz (a one-byte test change) it started on both. So
+> before you install, find out which stock file your unit runs and keep that
+> one. Going back to stock v1.4.10 worked on a 64-0.3 unit. DipStick is not
+> the cause, and the bootloader is never written.
 
 - **It is experimental.** V0.1 has run on three real units, V0.2-m1 on one. No
   reading has been compared with an independent instrument.
@@ -166,8 +168,8 @@ for V0.1. For a V0.2 file use the newer `lv_flash.py` from the
 [user's guide](doc/DipStick-LiteVNA64-Users-Guide.pdf) (chapter 4) describes.
 
 1. Download the **stock firmware** for your unit from
-   [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna) and keep it. (It did
-   not bring the test unit back: see above.)
+   [Zeenko's LiteVNA page](https://www.zeenko.tech/litevna) and keep it. (On a
+   64-0.3.1, v1.4.10 may not be the file your unit runs: see above.)
 2. Download `LiteVNA64_DipStick-V0.1.bin`, `lv_flash.py` and `SHA256SUMS.txt`
    from the [Releases page](../../releases), and compare the checksum.
 3. `python -m pip install pyserial`
@@ -237,7 +239,8 @@ of its own.
 
 ## Limits and known problems
 
-- Going back to the stock firmware failed on the one unit tried.
+- Stock v1.4.10 does not start on two HW 64-0.3.1 units (it overclocks the
+  processor); see *Read this first*. Going back to it worked on a 64-0.3 unit.
 - Frequencies stop at 3 GHz, except in the Antenna Guide (6 GHz).
 - A 201-point sweep takes 4 to 5 seconds (worked out, not timed on a unit).
 - The USB console works from Linux and macOS but does not open from Windows 11.
