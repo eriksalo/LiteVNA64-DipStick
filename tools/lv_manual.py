@@ -168,7 +168,7 @@ class Guide(BaseDocTemplate):
             c.drawString(0.85 * inch, y, line); y -= 15
         c.setFillColor(HexColor("#ff9d2e")); y -= 12
         for line in ("EXPERIMENTAL. V0.1 has run on three units, V0.2-m1 on one of them.",
-                     "Going back to the stock firmware failed on the one unit tried: read chapter 4 first."):
+                     "On HW 64-0.3.1 the stock firmware v1.4.10 may not start: read chapter 4 first."):
             c.drawString(0.85 * inch, y, line); y -= 15
         c.setFillColor(HexColor("#b8b8b8")); c.setFont("DV", 8)
         c.drawString(0.85 * inch, 0.98 * inch, EDITION)
@@ -283,9 +283,9 @@ def ch_quick() -> list[Flowable]:
 def ch_install() -> list[Flowable]:
     return [
         *h1("4  Installing the firmware"),
-        note("WARNING", "**You may not be able to go back.** On the one unit tried, the stock firmware v1.4.10 was written in full and "
-             "the screen stayed blank. The cause is not known. DipStick could be installed again. One possible cause, not proven, is "
-             "that saving a calibration overwrites something the stock firmware needs. Install it only if you can live without the stock firmware."),
+        note("WARNING", "**On HW version 64-0.3.1, the stock firmware v1.4.10 may not start, with or without DipStick.** Two such units stay "
+             "blank with it, one before any other firmware had been on it: it runs the processor at 264 MHz, above the chip's 240 MHz limit. "
+             "Going back to v1.4.10 worked on a 64-0.3 unit. Before you install, note which stock version your unit shows and keep that file."),
         note("CAUTION", "**Coming from AetherVNA or MafiaVNA64?** DipStick saves in the same place and can overwrite their calibrations. "
              "Expect to calibrate again if you go back to one of them."),
         *h2("4.1  What you need"),
@@ -332,9 +332,12 @@ sh LITEVNA64/compile.sh
 """),
         p("The file and its checksum land in `LITEVNA64/build/`. `GUIDE=0 sh LITEVNA64/compile.sh` builds it without the Antenna Guide."),
         *h2("4.6  Going back to the stock firmware"),
-        p("This is the same procedure with the stock file, and **it did not work on the test unit**: the screen stayed blank, with nothing on USB, "
-          "also after DipStick's saved data had been cleared. The bootloader still worked, and DipStick V0.1 went back on. "
-          "The script from V0.2 sends a stock file only with `--allow-unknown`. If you try it, on any hardware "
+        p("This is the same procedure with the stock file. The script from V0.2 sends a stock file only with `--allow-unknown`. "
+          "It worked on a unit labelled 64-0.3 with the stock firmware v1.4.10, after DipStick had saved calibrations."),
+        p("**On two units labelled 64-0.3.1 the stock firmware v1.4.10 does not start**: the screen stays blank, with nothing on USB. "
+          "DipStick is not the cause; one of the two had never run anything else. That file sets the processor to 264 MHz, and the chip's "
+          "limit is 240 MHz. With the clock changed to 240 MHz, as a test, it started on both. The owner of the second unit reports "
+          "that older stock versions run there. `LITEVNA64/README.md` has the details. If you go back to stock, on any hardware "
           "version, please report how it went."),
     ]
 
