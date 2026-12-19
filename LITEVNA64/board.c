@@ -55,12 +55,21 @@ int lv_init(void)
 void lv_sweep_begin(void) { vna_adc_init(); }
 void lv_set_averaging(int n) { sweep_cfg.avg = (uint8_t)n; }
 
+/* The sign of the imaginary part. AetherVNA tunes its local oscillator one IF above the stimulus,
+ * for both signal sources (aether/vna.c: "exactly IF_HZ above"), so the phase of what it samples
+ * is the negative of the signal's, and measure_point() hands back the complex conjugate of the
+ * reflection. Magnitude and SWR do not show it; reactance does: a capacitor read as an inductor
+ * and Cable Check found no length (found and measured by zentrog on a 64-0.3.1, pull request 150
+ * of HamRadioDude/NanoVNA-DipStick). OPEN, SHORT and LOAD are all real, so calibrating cannot
+ * correct it. It is put right here, where the port takes each reading, and aether/ stays as
+ * AetherVNA wrote it. A calibration saved before this change no longer fits: dipstick.c
+ * (LV_CAL_MAGIC) does not load one. */
 int lv_measure_s11(uint32_t hz, float *re, float *im)
 {
     *re = *im = 0;
     if (!clock_on_tcxo()) return -1;
     if (measure_point(0, hz) < 0) return -1;
-    float a = pts[0].s11.re, b = pts[0].s11.im;
+    float a = pts[0].s11.re, b = -pts[0].s11.im;
     /* Not a number, or absurd: the reference read exactly zero. A reference that is only weak or
      * missing gives an ordinary-looking number with the PF_LOWREF flag (aether/vna.h), and that is
      * returned as a reading with a warning: DipStick shows it as it shows any other (dipstick.c). */
@@ -111,7 +120,7 @@ int lv_measure_s11_khz(uint32_t khz, float *re, float *im, float *ref)
     *re = *im = *ref = 0;
     if (!clock_on_tcxo()) return -1;
     if (measure_point(0, (uint64_t)khz * 1000u) < 0) return -1;
-    float a = pts[0].s11.re, b = pts[0].s11.im;
+    float a = pts[0].s11.re, b = -pts[0].s11.im;   /* the sign: as lv_measure_s11 */
     if (a != a || b != b || a > 1e6f || a < -1e6f || b > 1e6f || b < -1e6f) return -1;   /* as lv_measure_s11 */
     *re = a; *im = b; *ref = pts[0].ref;
     return pts[0].flags;
