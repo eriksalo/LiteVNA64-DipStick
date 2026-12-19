@@ -38,6 +38,13 @@ that file worked on a 64-0.3 unit. Before you install, find out which stock
 file your unit runs and keep that one. See *Going back to the stock firmware*
 below.
 
+**Reactance sign, fixed 2026-12-19.** Until then every reading was mirrored
+(the complex conjugate): SWR and magnitude were right, but a capacitor read as
+an inductor and Cable Check found no length. Found and measured by zentrog on
+a 64-0.3.1. The fix has not yet been checked on a unit by the port's author.
+Calibrations saved by an earlier build are no longer loaded: calibrate again.
+Settings and the touch calibration are kept.
+
 **Known problem:** the USB console does not open from Windows 11 (the port
 is listed, but setting it up fails with "A device attached to the system is
 not functioning"). The USB code is AetherVNA's, developed against Linux. Until
