@@ -132,7 +132,7 @@ float dt_port_z(void);
 // Calibrations have their own mark since the sign of the reactance was put right (board.c,
 // lv_measure_s11): one saved before that, under LV_MAGIC, was taken with mirrored readings and
 // is not loaded. Settings and the touch map are not affected and keep theirs.
-#define LV_CAL_MAGIC   0x324C5444u                  // "DTL2"
+#define LV_CAL_MAGIC   0x564C5445u                  // the value Lukemaster94's copy of this fix uses, so builds agree
 #define CONFIG_ADDR    (LV_FLASH_BASE)              // 1 sector
 #define RESULTS_ADDR   (LV_FLASH_BASE + 0x0800u)    // 1 sector: saved results
 #define SLOT_ADDR(i)   (LV_FLASH_BASE + 0x1000u + (uint32_t)(i) * 0x2000u)   // 4 sectors a calibration
